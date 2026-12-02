@@ -1,0 +1,9 @@
+# Downloaded archives and executable binaries are intentionally local-only.
+bin/
+downloads/
+
+# Never publish stream keys or local logs.
+*.log
+*.key
+secrets.env
+start-relay.local.bat

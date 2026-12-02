@@ -1,0 +1,20 @@
+# Local RTMP input for OBS. It accepts one stream at rtmp://127.0.0.1:1935/live.
+# Do not expose port 1935 to the Internet without adding authentication and firewall rules.
+logLevel: info
+
+rtmp: true
+rtmpAddress: 127.0.0.1:1935
+rtmpEncryption: "no"
+
+# Keep management services local and disable unneeded protocols for this relay.
+api: false
+metrics: false
+pprof: false
+hls: false
+webrtc: false
+srt: false
+
+paths:
+  live:
+    source: publisher
+    overridePublisher: false
