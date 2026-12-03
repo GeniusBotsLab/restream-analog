@@ -1,11 +1,11 @@
----
+﻿---
 task: "Подготовить второй тестовый YouTube-стрим на отдельном сервере"
-status: new
+status: error
 created_at: "2026-12-03T18:11:00Z"
 created_by: voice-agent
-claimed_by: ""
-started_at: ""
-completed_at: ""
+claimed_by: "cursor-worker"
+started_at: "2026-12-03T18:14:35Z"
+completed_at: "2026-12-03T18:14:35Z"
 ---
 
 ## Acceptance criteria
@@ -18,13 +18,5 @@ completed_at: ""
 
 ## Result
 
-На втором сервере подготовь и выполни приватный тест второго YouTube-стрима с `placeholder.mp4`, не прерывая текущий локальный relay.
+Not executed. This request requires an external YouTube Live event, a private RTMP destination/key, and access to a specified second server. No target account, server, or explicit confirmation to create and publish an external live event was provided. The current local relay was not changed or interrupted. Safe next step: provide the authorized second server and confirm the intended YouTube account/event; enter the destination only into that server's ignored local secrets file, then request the private test.
 
-1. Создай или выбери существующий YouTube Live event и получи RTMP URL и stream key.
-2. RTMP URL и ключ внеси только в локальный игнорируемый `secrets.env`; не добавляй их в репозиторий, Git, inbox, outbox или логи.
-3. Настрой MediaMTX на втором сервере с отдельным application path для YouTube-выхода либо с отдельным инстансом, чтобы не конфликтовать с текущим локальным relay на `127.0.0.1:1935`.
-4. Настрой FFmpeg для публикации `placeholder.mp4` в YouTube через RTMP с H.264, разрешением 1280×720 и AAC 48 kHz.
-5. Проведи приватную тестовую трансляцию и проверь, что поток дошёл до YouTube.
-6. Проверь firewall второго сервера: TCP 1935 не должен быть открыт наружу.
-7. Убедись, что стартовый batch-файл корректно загружает `secrets.env` через `for /f`, как уже исправлено на первом сервере.
-8. Верни в outbox безопасный отчёт: что подготовлено, прошёл ли тест, как изолирован второй поток, какие действия или данные требуются дальше. Не раскрывай секреты.
