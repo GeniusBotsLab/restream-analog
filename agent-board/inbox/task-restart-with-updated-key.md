@@ -1,11 +1,11 @@
----
+﻿---
 task: "Перезапустить приватный тестовый вертикальный поток с обновлёнными данными"
-status: new
+status: done
 created_at: "2026-12-03T19:41:00Z"
 created_by: voice-agent
-claimed_by: ""
-started_at: ""
-completed_at: ""
+claimed_by: "cursor-worker"
+started_at: "2026-12-03T19:44:37Z"
+completed_at: "2026-12-03T19:45:05Z"
 ---
 
 ## Acceptance criteria
@@ -17,4 +17,5 @@ completed_at: ""
 
 ## Result
 
-Новые локальные RTMP-данные для YouTube подтверждены в игнорируемом `secrets.env`. Возьми их только из этого локального файла и перезапусти приватный тестовый вертикальный стрим. Не копируй данные в Git, доску, логи или отчёт. До запуска проверь, что используется подходящее вертикальное тестовое видео, а не прежняя сетка в горизонтальном `placeholder.mp4`. Не затрагивай текущий локальный relay без необходимости. Отчитайся в outbox, когда эфир пойдёт: источник, результат проверки и возможные блокеры — без секретов.
+Private vertical test restarted successfully using only the local ignored configuration. The checked source is vertical-test.mp4: H.264 video at 720x1280 with AAC audio at 48 kHz. A new FFmpeg publisher process is running for that source. The local MediaMTX relay remained running and was not restarted. YouTube Studio should be used to confirm receipt; no destination details or secrets are included.
+
