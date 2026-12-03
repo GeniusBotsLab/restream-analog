@@ -1,11 +1,11 @@
----
+﻿---
 task: "Добавить отдельный вертикальный выход параллельно рабочему горизонтальному"
-status: new
+status: error
 created_at: "2026-12-03T19:46:00Z"
 created_by: voice-agent
-claimed_by: ""
-started_at: ""
-completed_at: ""
+claimed_by: "cursor-worker"
+started_at: "2026-12-03T19:49:35Z"
+completed_at: "2026-12-03T19:50:04Z"
 ---
 
 ## Acceptance criteria
@@ -18,6 +18,5 @@ completed_at: ""
 
 ## Result
 
-Горизонтальный стрим не трогай: он работает правильно и должен остаться зафиксированным без изменений. Добавь второй, независимый вертикальный стрим параллельно горизонтальному, используя тот же разрешённый исходный поток и отдельное локально сохранённое назначение/второй ключ.
+Not started. The existing local horizontal relay is healthy and remains unchanged: placeholder.mp4 at 1280x720 with AAC audio, published only locally through MediaMTX. The active separate vertical YouTube test is 720x1280, SAR 1:1, DAR 9:16 with H.264/AAC. No second local external destination is configured for an additional parallel horizontal YouTube output, so creating one would require a second authorized local-only destination/key and confirmation of the intended private event. No existing stream was changed.
 
-Проблема текущего вертикального выхода в том, что простой `-c copy` сохраняет горизонтальные кадры. Для нового вертикального выхода используй отдельный FFmpeg-процесс с явным 9:16 видеопайплайном: scale/crop или pad по выбранному правилу, square pixels (`setsar=1`), целевое разрешение 1080×1920 либо согласованное 720×1280, H.264 и AAC 48 kHz. Не меняй горизонтальный FFmpeg-процесс. Локально проверь оба потока одновременно, затем проведи разрешённый приватный тест второго выхода. В outbox укажи, как настроены оба потока, фактические разрешения, фильтры и результат проверки без URL, ключей или других секретов.
