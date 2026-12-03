@@ -1,18 +1,36 @@
-# Local RTMP inputs for OBS: horizontal /live and vertical /live2.
-# Do not expose port 1935 to the Internet without adding authentication and firewall rules.
+# RTMP inputs for OBS: horizontal /live and vertical /live2.
+# On a VPS this listens on all interfaces. Set RTMP_PUBLISH_USER and
+# RTMP_PUBLISH_PASS in the service environment; do not put their values here.
 logLevel: info
 
 rtmp: true
-rtmpAddress: 127.0.0.1:1935
+rtmpAddress: 0.0.0.0:1935
 rtmpEncryption: "no"
 
-# Keep management services local and disable unneeded protocols for this relay.
+# Keep management and playback services disabled for this relay.
 api: false
 metrics: false
 pprof: false
 hls: false
 webrtc: false
 srt: false
+
+# Publishers need credentials. FFmpeg is allowed to read only the two relay paths.
+authMethod: internal
+authInternalUsers:
+  - user: ${RTMP_PUBLISH_USER}
+    pass: ${RTMP_PUBLISH_PASS}
+    permissions:
+      - action: publish
+        path: live
+      - action: publish
+        path: live2
+  - user: any
+    permissions:
+      - action: read
+        path: live
+      - action: read
+        path: live2
 
 paths:
   live:

@@ -2,47 +2,49 @@
 setlocal EnableExtensions DisableDelayedExpansion
 cd /d "%~dp0"
 
-rem Replace every placeholder below before starting a real relay.
-rem Keep this file private after adding real stream keys. Do not commit it.
-set "YOUTUBE_URL=rtmp://a.rtmp.youtube.com/live2/YOUR_YOUTUBE_KEY"
-set "YOUTUBE_VERTICAL_URL=rtmp://a.rtmp.youtube.com/live2/YOUR_YOUTUBE_VERTICAL_KEY"
-set "TWITCH_URL=rtmp://live.twitch.tv/app/YOUR_TWITCH_KEY"
-set "KICK_URL=rtmps://fa723fc1b171.global-contribute.live-video.net:443/app/YOUR_KICK_KEY"
-rem Create a Facebook Live Producer event and copy its Server URL and Stream Key.
-set "FACEBOOK_URL=YOUR_FACEBOOK_RTMP_URL/YOUR_FACEBOOK_KEY"
+rem Configuration comes from the process environment or an ignored secrets.env file.
+rem INPUT_HOST defaults to the local relay; use a VPS host only when FFmpeg runs
+rem separately from MediaMTX.
+if exist "secrets.env" call "secrets.env"
+if "%INPUT_HOST%"=="" set "INPUT_HOST=127.0.0.1"
+if "%INPUT_PORT%"=="" set "INPUT_PORT=1935"
+set "HORIZONTAL_INPUT=rtmp://%INPUT_HOST%:%INPUT_PORT%/live"
+set "VERTICAL_INPUT=rtmp://%INPUT_HOST%:%INPUT_PORT%/live2"
 
-echo %YOUTUBE_URL% | findstr /C:"YOUR_" >nul && goto :missing_keys
-echo %YOUTUBE_VERTICAL_URL% | findstr /C:"YOUR_" >nul && goto :missing_keys
-echo %TWITCH_URL% | findstr /C:"YOUR_" >nul && goto :missing_keys
-echo %KICK_URL% | findstr /C:"YOUR_" >nul && goto :missing_keys
-echo %FACEBOOK_URL% | findstr /C:"YOUR_" >nul && goto :missing_keys
+if "%RTMP_PUBLISH_USER%"=="" goto :missing_secrets
+if "%RTMP_PUBLISH_PASS%"=="" goto :missing_secrets
+if "%YOUTUBE_URL%"=="" goto :missing_secrets
+if "%YOUTUBE_VERTICAL_URL%"=="" goto :missing_secrets
+if "%TWITCH_URL%"=="" goto :missing_secrets
+if "%KICK_URL%"=="" goto :missing_secrets
+if "%FACEBOOK_URL%"=="" goto :missing_secrets
 
 if not exist "bin\mediamtx\mediamtx.exe" goto :missing_binary
 if not exist "bin\ffmpeg\ffmpeg.exe" goto :missing_binary
 
-echo Starting MediaMTX on rtmp://127.0.0.1:1935/live and /live2 ...
+echo Starting MediaMTX and relay input at %HORIZONTAL_INPUT% and %VERTICAL_INPUT% ...
 start "MediaMTX local RTMP" /min "bin\mediamtx\mediamtx.exe" "mediamtx.yml"
 
-rem Give the local listener a moment to bind before FFmpeg connects.
+rem Give the listener a moment to bind before FFmpeg connects.
 timeout /t 2 /nobreak >nul
-echo Waiting for OBS horizontal stream at rtmp://127.0.0.1:1935/live ...
+echo Waiting for OBS horizontal stream at %HORIZONTAL_INPUT% ...
 
-rem The vertical process starts separately and waits for rtmp://127.0.0.1:1935/live2.
+rem The vertical process starts separately and waits for the configured vertical path.
 rem It has a dedicated YouTube key so YouTube can identify it as a second, vertical live stream.
-start "FFmpeg YouTube Vertical" /min "bin\ffmpeg\ffmpeg.exe" -hide_banner -nostdin -i "rtmp://127.0.0.1:1935/live2" -map 0:v? -map 0:a? -c copy -f flv "%YOUTUBE_VERTICAL_URL%"
+start "FFmpeg YouTube Vertical" /min "bin\ffmpeg\ffmpeg.exe" -hide_banner -nostdin -i "%VERTICAL_INPUT%" -map 0:v? -map 0:a? -c copy -f flv "%YOUTUBE_VERTICAL_URL%"
 
 rem One input is copied to all outputs: no second video encoding on the laptop.
 rem onfail=ignore keeps remaining platforms alive if one output drops.
-"bin\ffmpeg\ffmpeg.exe" -hide_banner -nostdin -i "rtmp://127.0.0.1:1935/live" -map 0:v? -map 0:a? -c copy -f tee "[f=flv:onfail=ignore]%YOUTUBE_URL%|[f=flv:onfail=ignore]%TWITCH_URL%|[f=flv:onfail=ignore]%KICK_URL%|[f=flv:onfail=ignore]%FACEBOOK_URL%"
+start "FFmpeg Platform Fanout" /wait "bin\ffmpeg\ffmpeg.exe" -hide_banner -nostdin -i "%HORIZONTAL_INPUT%" -map 0:v? -map 0:a? -c copy -f tee "[f=flv:onfail=ignore]%YOUTUBE_URL%|[f=flv:onfail=ignore]%TWITCH_URL%|[f=flv:onfail=ignore]%KICK_URL%|[f=flv:onfail=ignore]%FACEBOOK_URL%"
 
 echo.
 echo FFmpeg stopped. Close the MediaMTX window or run stop-relay.bat.
 pause
 exit /b 0
 
-:missing_keys
-echo ERROR: Replace ALL YOUR_* placeholders in this file before starting.
-echo Never send stream keys in chat and never commit this edited file to Git.
+:missing_secrets
+echo ERROR: Missing environment values. Copy secrets.env.example to secrets.env and fill it locally.
+echo Never send or commit stream keys, RTMP credentials, or secrets.env.
 pause
 exit /b 1
 
