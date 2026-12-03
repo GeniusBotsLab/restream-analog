@@ -1,11 +1,11 @@
----
+﻿---
 task: "Создать и включить автозапуск воркера доски задач"
-status: new
+status: error
 created_at: "2026-12-03T16:36:00Z"
 created_by: voice-agent
-claimed_by: ""
-started_at: ""
-completed_at: ""
+claimed_by: "cursor-worker"
+started_at: "2026-12-03T16:44:25Z"
+completed_at: "2026-12-03T16:47:46Z"
 ---
 
 ## Task
@@ -26,4 +26,5 @@ completed_at: ""
 
 ## Result
 
-_Worker заполняет раздел после выполнения._
+Создан agent-board/worker-dispatch.ps1; задача Windows Task Scheduler restream-analog-agent-board зарегистрирована, запущена и делает git fetch и безопасно обнаруживает новые inbox-задачи каждые 5 минут. Установленный Cursor CLI не предоставляет документированного неинтерактивного интерфейса для передачи задачи агенту, поэтому автоматическое выполнение и commit/push новых Markdown-задач не реализованы: скрипт не исполняет текст задач как shell-команды. Безопасный следующий шаг: установить или указать поддерживаемый неинтерактивный Cursor Agent CLI/API.
+
