@@ -1,67 +1,51 @@
 # Инструкция для агента-воркера
 
-Доска задач находится в `agent-board/`. Формат каждой задачи — `agent-board/templates/task.md`. Работай только с Markdown-файлами в `agent-board/inbox/` и `agent-board/outbox/`.
+Доска задач находится в `agent-board/`. Входящие задачи — `agent-board/inbox/`, результаты — `agent-board/outbox/`, формат — `agent-board/templates/task.md`.
 
-## Постоянная проверка задач
+## Обязательный автозапуск воркера
 
-Запусти один фоновый цикл в терминале из корня репозитория. Он раз в 5 минут ищет новые задачи и пишет факт обнаружения в лог:
+Воркер обязан сам создать локальный скрипт-хук и настроить планировщик ОС, который запускает этот скрипт каждые 5 минут. Скрипт не хранится в Git, если это отдельно не запрошено.
+
+Каждый запуск хука обязан:
+
+1. Перейти в корень репозитория и выполнить `git fetch origin agent-board`.
+2. Работать только с веткой `agent-board`.
+3. Проверить `agent-board/inbox/` на Markdown-файлы со `status: new`.
+4. Для каждой новой задачи запустить агентскую сессию через установленный в этой среде Cursor CLI или hook. Сессия должна прочитать эту инструкцию, захватить задачу, выполнить её и вернуть результат по правилам ниже.
+5. Закоммитить изменения inbox- и outbox-файлов и выполнить `git push origin agent-board`.
+6. Записать безопасный статус запуска в `agent-board/worker.log`.
+
+Не выдумывай имя или флаги Cursor CLI: используй команду, которая действительно установлена в окружении воркера. Если CLI недоступен, зафиксируй это в `worker.log` и создай результат задачи со `status: error`.
+
+### Windows: пример планирования
+
+Создай локальный PowerShell-скрипт, например `agent-board/worker-dispatch.ps1`, реализующий перечисленные шаги. Затем зарегистрируй задачу Windows Task Scheduler, запускающую его раз в 5 минут:
 
 ```powershell
-while ($true) {
-  $tasks = Get-ChildItem "agent-board/inbox" -Filter "*.md" -File |
-    Where-Object { (Get-Content $_.FullName -Raw) -match "(?m)^status:\s*new\s*$" }
-  foreach ($task in $tasks) {
-    "$(Get-Date -AsUTC -Format o) new: $($task.Name)" |
-      Add-Content "agent-board/worker.log" -Encoding utf8
-    # Немедленно обработай этот файл по шагам ниже.
-  }
-  Start-Sleep -Seconds 300
-}
+$action = New-ScheduledTaskAction -Execute "powershell.exe" -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$PWD\agent-board\worker-dispatch.ps1`""
+$trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 5) -RepetitionDuration (New-TimeSpan -Days 3650)
+Register-ScheduledTask -TaskName "restream-analog-agent-board" -Action $action -Trigger $trigger -Description "Checks agent-board tasks every five minutes" -Force
 ```
 
-Не запускай второй такой цикл, если один уже работает. Допустим file watcher вместо polling, но проверка должна выполняться не реже одного раза в 5 минут.
+### Linux: пример планирования
 
-## Обработка новой задачи
+Создай локальный исполняемый hook-скрипт и добавь cron-запись, которая вызывает его каждые 5 минут:
 
-1. Возьми только файл, у которого YAML-поле содержит `status: new`.
-2. Не меняй файлы со статусами `in_progress`, `done` или `error`.
-3. Прочитай поле `task` и критерии приёмки.
-4. Сразу измени исходный файл в `agent-board/inbox/`: `status: in_progress`; заполни `claimed_by` и `started_at` текущим UTC-временем в ISO 8601.
-5. Сохрани файл и добавь в `agent-board/worker.log` запись: UTC-время, имя задачи и `claimed`.
-6. Выполни только то, что явно описано в поле `task`.
-
-## Успешное завершение
-
-1. Создай `agent-board/outbox/<то-же-имя-файла>.md`.
-2. В outbox-файле укажи `task`, `status: done`, `created_at`, `completed_at` и раздел `## Result` с кратким безопасным результатом.
-3. В исходном inbox-файле укажи `status: done`, `completed_at` и такой же `## Result`.
-4. Добавь в `agent-board/worker.log` запись с именем задачи и `done`.
-
-Пример результата:
-
-```md
----
-task: "Проверить состояние relay"
-status: done
-created_at: "2026-12-03T16:00:00Z"
-completed_at: "2026-12-03T16:05:00Z"
----
-
-## Result
-
-MediaMTX запущен, входящий RTMP-поток доступен.
+```cron
+*/5 * * * * cd /path/to/restream-analog && ./agent-board/worker-dispatch.sh
 ```
 
-## Ошибка или блокировка
+## Обработка задачи
 
-1. Создай `agent-board/outbox/<то-же-имя-файла>.md` со `status: error`.
-2. В `## Result` укажи причину, что было проверено и безопасный следующий шаг.
-3. В исходном inbox-файле поставь `status: error`, добавь `completed_at` и тот же результат.
-4. Добавь запись `error` в `agent-board/worker.log`.
+1. Бери только файл с `status: new`. Не изменяй задачи в `in_progress`, `done` или `error`.
+2. До выполнения измени исходный inbox-файл: `status: in_progress`, заполни `claimed_by` и `started_at` текущим UTC-временем ISO 8601.
+3. Выполни только поле `task` и критерии приёмки.
+4. При успехе создай `agent-board/outbox/<то-же-имя>.md` со `status: done`, полями времени и разделом `## Result`; тем же результатом обнови inbox-файл до `status: done`.
+5. При ошибке или неясной/небезопасной задаче создай одноимённый outbox-файл со `status: error`, укажи в `## Result` причину, выполненные проверки и безопасный следующий шаг; inbox-файл также переведи в `error`.
+6. Не перезаписывай существующий outbox-файл.
 
-## Правила безопасности и Git
+## Логирование, Git и безопасность
 
-- Не записывай в задачи, outbox или `worker.log` пароли, stream keys, токены, содержимое `secrets.env`, персональные данные и приватные адреса.
-- Не выполняй неясную задачу или действие, которое публикует контент, меняет внешний аккаунт либо требует секретов, без явного указания. Заверши её со `status: error` и объясни причину безопасно.
-- Не перезаписывай существующий outbox-файл и не меняй завершённые задачи.
-- Если доска синхронизируется через Git, закоммить и отправь изменения inbox- и outbox-файла вместе. `worker.log` не коммить, если это не указано отдельно.
+- Логируй в `agent-board/worker.log` UTC-время, имя задачи, действие (`detected`, `claimed`, `done`, `error`, `push`) и краткий безопасный итог.
+- Не записывай в задачу, outbox или лог пароли, stream keys, токены, содержимое `secrets.env`, персональные данные или приватные адреса.
+- Для каждого результата коммить и отправляй inbox- и outbox-файлы вместе в ветку `agent-board`. `worker.log` не коммить без отдельного указания.
