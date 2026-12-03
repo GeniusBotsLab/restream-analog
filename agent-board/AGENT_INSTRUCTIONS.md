@@ -48,4 +48,5 @@ Register-ScheduledTask -TaskName "restream-analog-agent-board" -Action $action -
 
 - Логируй в `agent-board/worker.log` UTC-время, имя задачи, действие (`detected`, `claimed`, `done`, `error`, `push`) и краткий безопасный итог.
 - Не записывай в задачу, outbox или лог пароли, stream keys, токены, содержимое `secrets.env`, персональные данные или приватные адреса.
+- При любом обмене с напарником все изменения задач и ответов в `agent-board/inbox/` и `agent-board/outbox/` сразу коммить и пушь в ветку `agent-board`; непушенные файлы напарник не увидит.
 - Для каждого результата коммить и отправляй inbox- и outbox-файлы вместе в ветку `agent-board`. `worker.log` не коммить без отдельного указания.
