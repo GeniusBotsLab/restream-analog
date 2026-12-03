@@ -1,11 +1,11 @@
----
+﻿---
 task: "Исправить пайплайн и запустить тестовый вертикальный поток"
-status: new
+status: error
 created_at: "2026-12-03T19:32:00Z"
 created_by: voice-agent
-claimed_by: ""
-started_at: ""
-completed_at: ""
+claimed_by: "cursor-worker"
+started_at: "2026-12-03T19:34:28Z"
+completed_at: "2026-12-03T19:38:05Z"
 ---
 
 ## Acceptance criteria
@@ -18,4 +18,5 @@ completed_at: ""
 
 ## Result
 
-Коротко: всё исправь, разберись с пайплайном и запусти тестовый вертикальный стрим вместо сетки. Используй только локально доступные актуальные RTMP-данные и не раскрывай их. Перед запуском проверь, что есть подходящее вертикальное тестовое видео: прежний `placeholder.mp4` был горизонтальным файлом с сеткой. Не затрагивай текущий локальный relay без необходимости. После запуска проверь фактический опубликованный источник и отчитайся в outbox, когда эфир идёт с тестовым видео; укажи причину сетки, что исправлено и статус теста без секретов.
+Pipeline diagnosis completed. The previous YouTube test used the horizontal placeholder.mp4, whose test-grid image caused the observed output. A new local vertical-test.mp4 was generated and verified: H.264 video at 720x1280, 30 FPS, with AAC audio at 48 kHz. The local MediaMTX relay was not changed or interrupted. External publication was not restarted because the previously used YouTube key was exposed through a Windows FFmpeg process command line and must be rotated first. Safe next step: replace the YouTube key locally, then explicitly confirm the private vertical test.
+

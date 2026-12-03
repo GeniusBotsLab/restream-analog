@@ -4,6 +4,8 @@ downloads/
 
 # Locally generated stream test media.
 placeholder.mp4
+vertical-test.mp4
+start-youtube-test.local.bat
 
 # Never publish stream keys or local logs.
 *.log
