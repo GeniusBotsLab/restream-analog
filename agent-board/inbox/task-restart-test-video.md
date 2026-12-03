@@ -1,11 +1,11 @@
----
+﻿---
 task: "Перезапустить тестовый YouTube-поток с вертикальным видео"
-status: new
+status: error
 created_at: "2026-12-03T19:18:00Z"
 created_by: voice-agent
-claimed_by: ""
-started_at: ""
-completed_at: ""
+claimed_by: "cursor-worker"
+started_at: "2026-12-03T19:19:31Z"
+completed_at: "2026-12-03T19:23:05Z"
 ---
 
 ## Acceptance criteria
@@ -17,6 +17,5 @@ completed_at: ""
 
 ## Result
 
-Перезапусти тестовый стрим с нашим тестовым вертикальным видео, а не с YouTube/FFmpeg-сеткой. У тебя уже есть необходимые локальные данные для теста.
+Not restarted: diagnostics confirm the YouTube test already used placeholder.mp4 with H.264 video and AAC audio, but the only available placeholder.mp4 is horizontal 1280x720 and contains the observed test-grid image. No vertical video asset exists in the project, so restarting would not satisfy the requested result. The YouTube test process was stopped; the local MediaMTX relay and its local publisher remain running. Security issue found: FFmpeg exposes an output destination in its Windows command line, so the previously used key must be revoked and replaced before any further test. Safe next step: provide a local vertical MP4 and rotate the YouTube key; then explicitly confirm a new private test.
 
-Сначала разберись, почему в эфир сейчас попадает сетка вместо `placeholder.mp4`: проверь фактический источник FFmpeg, путь MediaMTX и локальный вход. Исправь пайплайн так, чтобы в публикуемом тестовом потоке использовался `placeholder.mp4` с видео и аудио. Затем перезапусти только тестовый поток, не затрагивая работающий локальный relay без необходимости. Верни в outbox отчёт о причине, изменениях и результате перезапуска.
