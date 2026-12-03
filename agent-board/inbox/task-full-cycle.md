@@ -1,11 +1,11 @@
----
+﻿---
 task: "Довести автоматический цикл обработки задач до конца"
-status: new
+status: error
 created_at: "2026-12-03T16:50:00Z"
 created_by: voice-agent
-claimed_by: ""
-started_at: ""
-completed_at: ""
+claimed_by: "cursor-worker"
+started_at: "2026-12-03T17:10:07Z"
+completed_at: "2026-12-03T17:10:07Z"
 ---
 
 ## Task
@@ -28,4 +28,5 @@ completed_at: ""
 
 ## Result
 
-_Worker заполняет раздел после выполнения._
+Подтверждённого неинтерактивного интерфейса Cursor Agent CLI в установленной версии нет: cursor agent --help не показывает механизм prompt или task-file, а --prompt является неизвестным параметром. Безопасный следующий шаг: установить поддерживаемый headless Cursor Agent CLI/API с документированным способом передать задачу.
+
