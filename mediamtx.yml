@@ -18,6 +18,14 @@ srt: false
 # Publishers need credentials. FFmpeg is allowed to read only the two relay paths.
 authMethod: internal
 authInternalUsers:
+  # FFmpeg's local placeholder publisher is trusted only from this machine.
+  # It needs no credentials because the credentials are intentionally kept
+  # for remote OBS publishers below.
+  - user: any
+    ips: ["127.0.0.1", "::1"]
+    permissions:
+      - action: publish
+        path: live
   - user: ${RTMP_PUBLISH_USER}
     pass: ${RTMP_PUBLISH_PASS}
     permissions:

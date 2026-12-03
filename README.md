@@ -1,6 +1,6 @@
 # restream-analog
 
-Локальный RTMP-ретранслятор для Windows: OBS отправляет один поток в MediaMTX на этом компьютере, а FFmpeg без повторного кодирования рассылает его на несколько платформ.
+RTMP-ретранслятор для Windows и Linux VPS: OBS отправляет один поток в MediaMTX, а FFmpeg без повторного кодирования рассылает его на несколько платформ.
 
 Поддерживаемая схема:
 
@@ -14,8 +14,9 @@ OBS vertical → rtmp://127.0.0.1:1935/live2 → MediaMTX → FFmpeg → YouTube
 ## Что внутри
 
 - `mediamtx.yml` — принимает два локальных RTMP-потока от OBS: горизонтальный `127.0.0.1:1935/live` и вертикальный `127.0.0.1:1935/live2`.
-- `start-relay.bat` — запускает MediaMTX, горизонтальную рассылку на 4 платформы и отдельную вертикальную рассылку на YouTube.
+- `start-relay.bat` — запускает MediaMTX, горизонтальную рассылку на 4 платформы и отдельную вертикальную рассылку на YouTube. Поддерживает вход от OBS или локальную тестовую заглушку.
 - `stop-relay.bat` — останавливает окно локального MediaMTX.
+- `linux/` — systemd-юниты и скрипт быстрого развёртывания на Debian/Ubuntu VPS.
 - `bin/` — локально скачанные MediaMTX и FFmpeg; каталог не попадает в Git.
 - `downloads/` — скачанные архивы; каталог не попадает в Git.
 
@@ -42,21 +43,15 @@ OBS vertical → rtmp://127.0.0.1:1935/live2 → MediaMTX → FFmpeg → YouTube
 
 ## Настройка и запуск
 
-1. Сделайте локальную приватную копию скрипта, чтобы ключи не оказались в Git:
+1. Скопируйте шаблон в локальный файл с секретами, который не попадёт в Git:
 
    ```bat
-   copy start-relay.bat start-relay.local.bat
+   copy secrets.env.example secrets.env
    ```
 
-2. Откройте `start-relay.local.bat` в Блокноте и замените все `YOUR_*` значения:
-   - `YOUR_YOUTUBE_KEY`
-   - `YOUR_YOUTUBE_VERTICAL_KEY`
-   - `YOUR_TWITCH_KEY`
-   - `YOUR_KICK_KEY`
-   - `YOUR_FACEBOOK_RTMP_URL`
-   - `YOUR_FACEBOOK_KEY`
+2. Откройте `secrets.env` и заполните полные URL назначений (`YOUTUBE_URL`, `TWITCH_URL`, `KICK_URL`, `FACEBOOK_URL`) и учётные данные `RTMP_PUBLISH_USER` / `RTMP_PUBLISH_PASS`. Ключи должны остаться только в этом локальном файле.
 
-3. Запустите `start-relay.local.bat`. Окно сначала запустит MediaMTX, затем FFmpeg будет ждать входящий поток.
+3. Для обычного эфира задайте `set "INPUT_MODE=obs"` и запустите `start-relay.bat`. Окно сначала запустит MediaMTX, затем FFmpeg будет ждать входящий поток.
 4. В OBS откройте **Настройки → Трансляция → Пользовательский**:
    - Server: `rtmp://127.0.0.1:1935/live`
    - Stream Key: оставьте пустым.
@@ -64,17 +59,27 @@ OBS vertical → rtmp://127.0.0.1:1935/live2 → MediaMTX → FFmpeg → YouTube
 6. Проверьте состояние приёма в YouTube Studio, Twitch Creator Dashboard, Kick Creator Dashboard и Facebook Live Producer.
 7. Для остановки сначала нажмите **Остановить трансляцию** в OBS, затем закройте окно FFmpeg и запустите `stop-relay.bat`.
 
-## Relay на удалённом VPS
+### Режимы входа
 
-Локальный вариант остаётся рабочим, но MediaMTX и FFmpeg можно перенести на VPS: OBS отправляет один защищённый RTMP-поток на VPS, а VPS рассылает его площадкам.
+В `secrets.env` используется `INPUT_MODE`:
 
-1. На VPS установите MediaMTX и FFmpeg, перенесите `mediamtx.yml`, `start-relay.bat`/эквивалентный серверный скрипт и создайте локальный `secrets.env` по `secrets.env.example`.
-2. Откройте во внешнем firewall только TCP-порт `1935`; административные API, HLS, WebRTC и SRT в конфигурации выключены.
-3. MediaMTX слушает `0.0.0.0:1935` и требует переменные `RTMP_PUBLISH_USER` и `RTMP_PUBLISH_PASS` для публикации. Не храните их в Git, документации или чате.
-4. В OBS выберите **Настройки → Трансляция → Пользовательский**. Server: `rtmp://VPS_HOST:1935/live`; Stream Key: `RTMP_PUBLISH_USER:RTMP_PUBLISH_PASS`.
-5. Для вертикального входа используйте `rtmp://VPS_HOST:1935/live2` с теми же учётными данными. Запускайте FFmpeg на VPS с `INPUT_HOST=127.0.0.1`, чтобы он читал локально с MediaMTX.
+- `INPUT_MODE=obs` — стандартный режим. MediaMTX ожидает OBS на `rtmp://127.0.0.1:1935/live` (и отдельный вертикальный вход `/live2`).
+- `INPUT_MODE=placeholder` — тест без OBS. `start-relay.bat` циклически публикует локальный `placeholder.mp4` в `rtmp://localhost:1935/live` командой FFmpeg с `-stream_loop -1`, H.264 и AAC. Горизонтальная рассылка получает тот же RTMP-вход. Вертикальный выход в этом режиме не запускается.
 
-Перед эфиром проверьте вход на приватной трансляции. Ограничьте доступ к TCP 1935 по IP-адресу, если ваш провайдер интернета имеет стабильный внешний IP; иначе используйте отдельный защищённый туннель/VPN. Не открывайте панель управления наружу.
+`placeholder.mp4` — локально генерируемый тестовый файл, намеренно исключён из Git. Если его нет, скрипт остановится с понятной ошибкой. Для этого локального FFmpeg-паблишера MediaMTX допускает публикацию `live` только с loopback-адреса; внешние OBS-паблишеры по-прежнему требуют `RTMP_PUBLISH_USER` и `RTMP_PUBLISH_PASS`.
+
+## Быстрый запуск на Linux VPS
+
+Локальный вариант остаётся рабочим, но MediaMTX и FFmpeg можно перенести на VPS: OBS отправляет один защищённый RTMP-поток на VPS, а VPS рассылает его площадкам. На новом Debian/Ubuntu сервере:
+
+1. Установите Git и клонируйте: `git clone https://github.com/GeniusBotsLab/restream-analog.git /opt/restream-analog`.
+2. Запустите `cd /opt/restream-analog && sudo ./linux/deploy.sh`. Скрипт установит FFmpeg и firewall, скачает MediaMTX, создаст systemd-службы и безопасный шаблон `/etc/restream-analog/secrets.env`.
+3. Заполните `/etc/restream-analog/secrets.env`: publisher-логин/пароль RTMP, `OBS_ALLOWED_CIDR` (внешний IP OBS с маской `/32`) и хотя бы один полный URL назначения. Затем повторите `sudo ./linux/deploy.sh`.
+4. MediaMTX слушает `0.0.0.0:1935`, но firewall разрешает TCP 1935 только `OBS_ALLOWED_CIDR`. Административные API, HLS, WebRTC и SRT выключены.
+5. В OBS выберите **Настройки → Трансляция → Пользовательский**. Server: `rtmp://VPS_HOST:1935/live`; Stream Key: `RTMP_PUBLISH_USER:RTMP_PUBLISH_PASS`.
+6. Для вертикального входа используйте `rtmp://VPS_HOST:1935/live2` с теми же учётными данными. FFmpeg на VPS читает MediaMTX локально.
+
+`mediamtx.service` и `restream-relay.service` включены в автозапуск. Логи: `journalctl -u mediamtx.service -f` и `journalctl -u restream-relay.service -f`. Перед эфиром проверьте вход на приватной трансляции. Если IP OBS меняется, используйте VPN или обновите firewall-правило; не запускайте `--allow-unrestricted`, если можете этого избежать.
 
 ## Второй вертикальный поток для YouTube
 
@@ -95,8 +100,8 @@ OBS vertical → rtmp://127.0.0.1:1935/live2 → MediaMTX → FFmpeg → YouTube
 4. В **Настройки → Трансляция → Пользовательский** укажите:
    - Server: `rtmp://127.0.0.1:1935/live2`
    - Stream Key: оставьте пустым.
-5. В `start-relay.local.bat` замените `YOUR_YOUTUBE_VERTICAL_KEY` на второй ключ из YouTube Studio.
-6. Запустите `start-relay.local.bat`, затем запустите оба потока OBS. В отдельном окне `FFmpeg YouTube Vertical` появится вход с `live2` и отправка в YouTube.
+5. Укажите второй полный URL YouTube в `YOUTUBE_VERTICAL_URL` файла `secrets.env`.
+6. Запустите `start-relay.bat`, затем запустите оба потока OBS. В отдельном окне `FFmpeg YouTube Vertical` появится вход с `live2` и отправка в YouTube.
 
 Используйте H.264/AVC, CBR, keyframe interval 2 секунды и AAC 48 kHz. Для первого теста вертикального эфира начните с 1080×1920, 30 FPS и 3500–4500 Kbps, если интернет имеет запас для дополнительного исходящего потока.
 
@@ -120,12 +125,12 @@ Kick документирует максимум 8000 Kbps, 1920×1080, 60 FPS �
 
 ## Безопасность и ограничения
 
-- `mediamtx.yml` слушает только `127.0.0.1`, поэтому другие устройства сети не могут отправлять поток на этот сервер. Не меняйте адрес на `0.0.0.0` без аутентификации и правил firewall.
+- `mediamtx.yml` слушает `0.0.0.0:1935` для VPS-входа, но publisher-аутентификация обязательна. Firewall должен ограничивать TCP 1935 IP-адресом OBS или VPN-подсетью.
 - `-c copy` не перекодирует видео: все платформы получают формат, который выдаёт OBS. Если одна из них отклоняет формат, исправляйте настройки OBS, а не relay.
 - Вертикальный выход YouTube — дополнительный исходящий поток. Учтите его битрейт при расчёте upload, даже если горизонтальный поток уже работает стабильно.
 - Опция `onfail=ignore` помогает остальным выходам остаться активными, если одна площадка временно недоступна.
 - Параллельный стрим разрешён не всеми программами и не во всех условиях. Перед эфиром проверьте действующие правила каждой платформы и настройки монетизации/эксклюзивности своего аккаунта.
-- TikTok не добавлен: URL/ключ выдаются только аккаунтам с доступом к LIVE/RTMP и зависят от региона и статуса аккаунта.
+- TikTok — опциональное назначение Linux fanout: задайте `TIKTOK_URL` в локальном `/etc/restream-analog/secrets.env`, только если аккаунт получил LIVE/RTMP URL и ключ. Доступ зависит от региона и статуса аккаунта.
 
 ## Лицензии и источники
 

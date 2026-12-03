@@ -8,6 +8,7 @@ rem separately from MediaMTX.
 if exist "secrets.env" call "secrets.env"
 if "%INPUT_HOST%"=="" set "INPUT_HOST=127.0.0.1"
 if "%INPUT_PORT%"=="" set "INPUT_PORT=1935"
+if "%INPUT_MODE%"=="" set "INPUT_MODE=obs"
 set "HORIZONTAL_INPUT=rtmp://%INPUT_HOST%:%INPUT_PORT%/live"
 set "VERTICAL_INPUT=rtmp://%INPUT_HOST%:%INPUT_PORT%/live2"
 
@@ -21,18 +22,31 @@ if "%FACEBOOK_URL%"=="" goto :missing_secrets
 
 if not exist "bin\mediamtx\mediamtx.exe" goto :missing_binary
 if not exist "bin\ffmpeg\ffmpeg.exe" goto :missing_binary
+if /I not "%INPUT_MODE%"=="obs" if /I not "%INPUT_MODE%"=="placeholder" goto :invalid_input_mode
+if /I "%INPUT_MODE%"=="placeholder" if not exist "placeholder.mp4" goto :missing_placeholder
 
-echo Starting MediaMTX and relay input at %HORIZONTAL_INPUT% and %VERTICAL_INPUT% ...
+echo Starting MediaMTX and relay input at %HORIZONTAL_INPUT% ...
 start "MediaMTX local RTMP" /min "bin\mediamtx\mediamtx.exe" "mediamtx.yml"
 
 rem Give the listener a moment to bind before FFmpeg connects.
 timeout /t 2 /nobreak >nul
-echo Waiting for OBS horizontal stream at %HORIZONTAL_INPUT% ...
+if /I "%INPUT_MODE%"=="placeholder" goto :start_placeholder
+
+echo INPUT_MODE=obs: waiting for OBS horizontal stream at %HORIZONTAL_INPUT% ...
 
 rem The vertical process starts separately and waits for the configured vertical path.
 rem It has a dedicated YouTube key so YouTube can identify it as a second, vertical live stream.
 start "FFmpeg YouTube Vertical" /min "bin\ffmpeg\ffmpeg.exe" -hide_banner -nostdin -i "%VERTICAL_INPUT%" -map 0:v? -map 0:a? -c copy -f flv "%YOUTUBE_VERTICAL_URL%"
+goto :start_fanout
 
+:start_placeholder
+echo INPUT_MODE=placeholder: looping placeholder.mp4 into MediaMTX at rtmp://localhost:1935/live ...
+rem MediaMTX allows this one publisher only from localhost; external publishers
+rem still require RTMP_PUBLISH_USER and RTMP_PUBLISH_PASS.
+start "FFmpeg Placeholder Publisher" /min "bin\ffmpeg\ffmpeg.exe" -hide_banner -nostdin -stream_loop -1 -re -i "placeholder.mp4" -map 0:v:0 -map 0:a:0 -c:v libx264 -preset veryfast -pix_fmt yuv420p -g 60 -c:a aac -b:a 128k -f flv "rtmp://localhost:1935/live"
+timeout /t 2 /nobreak >nul
+
+:start_fanout
 rem One input is copied to all outputs: no second video encoding on the laptop.
 rem onfail=ignore keeps remaining platforms alive if one output drops.
 start "FFmpeg Platform Fanout" /wait "bin\ffmpeg\ffmpeg.exe" -hide_banner -nostdin -i "%HORIZONTAL_INPUT%" -map 0:v? -map 0:a? -c copy -f tee "[f=flv:onfail=ignore]%YOUTUBE_URL%|[f=flv:onfail=ignore]%TWITCH_URL%|[f=flv:onfail=ignore]%KICK_URL%|[f=flv:onfail=ignore]%FACEBOOK_URL%"
@@ -50,5 +64,15 @@ exit /b 1
 
 :missing_binary
 echo ERROR: MediaMTX or FFmpeg is missing from the bin folder.
+pause
+exit /b 1
+
+:missing_placeholder
+echo ERROR: INPUT_MODE=placeholder requires placeholder.mp4 beside start-relay.bat.
+pause
+exit /b 1
+
+:invalid_input_mode
+echo ERROR: INPUT_MODE must be obs or placeholder.
 pause
 exit /b 1

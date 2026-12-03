@@ -1,0 +1,17 @@
+[Unit]
+Description=restream-analog FFmpeg platform fanout
+After=mediamtx.service
+Requires=mediamtx.service
+
+[Service]
+Type=simple
+User=restream
+Group=restream
+ExecStart=/opt/restream-analog/linux/relay.sh
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

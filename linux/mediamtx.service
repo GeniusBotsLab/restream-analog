@@ -1,0 +1,19 @@
+[Unit]
+Description=restream-analog MediaMTX RTMP ingress
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=restream
+Group=restream
+EnvironmentFile=/etc/restream-analog/secrets.env
+WorkingDirectory=/opt/restream-analog
+ExecStart=/opt/restream-analog/bin/mediamtx /etc/restream-analog/mediamtx.yml
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

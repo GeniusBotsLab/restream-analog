@@ -2,9 +2,13 @@
 bin/
 downloads/
 
+# Locally generated stream test media.
+placeholder.mp4
+
 # Never publish stream keys or local logs.
 *.log
 *.key
 auto.crt
 secrets.env
+secrets.env.linux
 start-relay.local.bat
