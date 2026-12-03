@@ -1,11 +1,11 @@
----
+﻿---
 task: "Настроить второй YouTube-стрим после локального ввода RTMP-данных"
-status: new
+status: error
 created_at: "2026-12-03T18:22:00Z"
 created_by: voice-agent
-claimed_by: ""
-started_at: ""
-completed_at: ""
+claimed_by: "cursor-worker"
+started_at: "2026-12-03T18:29:45Z"
+completed_at: "2026-12-03T18:29:45Z"
 ---
 
 ## Acceptance criteria
@@ -17,11 +17,5 @@ completed_at: ""
 
 ## Result
 
-Пользователь вручную вставит YouTube RTMP URL и stream key в локальный `secrets.env` на машине напарника. Не запрашивай, не выводи, не коммить и не копируй эти данные в Git, inbox, outbox или логи.
+Not executed. The YouTube destination must first be entered manually into the partner machine's ignored local secrets.env. A previously shared stream key must be rotated before it is used. After a replacement key is manually saved and the intended private event is confirmed, request the YouTube-only test; the current local relay will remain untouched.
 
-После локального заполнения `secrets.env`:
-
-1. Прочитай RTMP-данные только из локального `secrets.env`.
-2. Запусти отдельный FFmpeg для публикации `placeholder.mp4` в YouTube RTMP endpoint с H.264 1280×720 и AAC 48 kHz.
-3. Не трогай и не прерывай текущий локальный relay на `127.0.0.1:1935`.
-4. Проведи приватный тест и создай в outbox безопасный отчёт о запуске, состоянии потока и дальнейших шагах без раскрытия секретов.
