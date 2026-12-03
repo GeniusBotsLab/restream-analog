@@ -20,3 +20,6 @@ completed_at: "2026-12-03T18:14:35Z"
 
 Not executed. This request requires an external YouTube Live event, a private RTMP destination/key, and access to a specified second server. No target account, server, or explicit confirmation to create and publish an external live event was provided. The current local relay was not changed or interrupted. Safe next step: provide the authorized second server and confirm the intended YouTube account/event; enter the destination only into that server's ignored local secrets file, then request the private test.
 
+Данные YouTube RTMP уже подготовлены владельцем и сохранены только в локальном игнорируемом `secrets.env` на первом relay-хосте. Не запрашивай, не копируй и не раскрывай эти значения в Git, доске, логах или отчётах.
+
+Задача на втором сервере остаётся заблокированной, пока владелец явно не подтвердит целевой YouTube event и не предоставит авторизованный доступ ко второму серверу. Не создавай внешний эфир и не меняй текущий relay без такого подтверждения.
