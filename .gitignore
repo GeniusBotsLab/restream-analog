@@ -6,6 +6,8 @@ downloads/
 placeholder.mp4
 vertical-test.mp4
 start-youtube-test.local.bat
+.router-state/
+router.config.json
 
 # Never publish stream keys or local logs.
 *.log

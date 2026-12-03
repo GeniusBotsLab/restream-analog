@@ -68,6 +68,17 @@ OBS vertical → rtmp://127.0.0.1:1935/live2 → MediaMTX → FFmpeg → YouTube
 
 `placeholder.mp4` — локально генерируемый тестовый файл, намеренно исключён из Git. Если его нет, скрипт остановится с понятной ошибкой. Для этого локального FFmpeg-паблишера MediaMTX допускает публикацию `live` только с loopback-адреса; внешние OBS-паблишеры по-прежнему требуют `RTMP_PUBLISH_USER` и `RTMP_PUBLISH_PASS`.
 
+## Маршрутизатор потоков (Windows, agent-only)
+
+`router.ps1` запускает независимый FFmpeg-worker для каждой связи `route → output`. Управление выполняется только изменением конфигурации и командами агента: пользовательской админки нет.
+
+1. Скопируйте `router.config.example.json` в локальный игнорируемый `router.config.json`.
+2. Опишите любое число `inputs`, `outputs` и `routes`. Входы имеют уникальный `id` и поддерживают `file` (с `loop: true`), `rtmp` и любой читаемый FFmpeg URL (`ffmpeg`). Выход указывает только имя переменной `destinationVar`; сам URL находится исключительно в `secrets.env`.
+3. Проверьте конфигурацию: `powershell -NoProfile -File router.ps1 validate`.
+4. Запустите маршруты: `start-router.bat`. Остановите только router-workers: `powershell -NoProfile -File router.ps1 stop`. Статус PID: `powershell -NoProfile -File router.ps1 status`.
+
+Каждая связь создаёт отдельный FFmpeg-процесс, поэтому сбой несвязанного выхода не останавливает другие маршруты. Профили: `copy`, `horizontal-720` (scale/pad, 1280×720) и `vertical-720` (scale/crop, 720×1280); перекодирующие профили используют H.264, AAC 48 kHz и `setsar=1`. Перед запуском проверяется уникальность ID, ссылки input/output и наличие значения требуемой локальной переменной назначения. Не запускайте маршруты без явного локального назначения и разрешения на внешний тест.
+
 ## Быстрый запуск на Linux VPS
 
 Локальный вариант остаётся рабочим, но MediaMTX и FFmpeg можно перенести на VPS: OBS отправляет один защищённый RTMP-поток на VPS, а VPS рассылает его площадкам. На новом Debian/Ubuntu сервере:

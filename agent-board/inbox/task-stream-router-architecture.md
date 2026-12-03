@@ -1,11 +1,11 @@
----
+﻿---
 task: "Реализовать архитектуру маршрутизатора потоков с матрицей входов и выходов"
-status: new
+status: done
 created_at: "2026-12-03T19:52:00Z"
 created_by: voice-agent
-claimed_by: ""
-started_at: ""
-completed_at: ""
+claimed_by: "cursor-worker"
+started_at: "2026-12-03T19:59:46Z"
+completed_at: "2026-12-03T20:04:13Z"
 ---
 
 ## Acceptance criteria
@@ -20,25 +20,15 @@ completed_at: ""
 
 ## Result
 
-Полное ТЗ: преврати restream-analog в маршрутизатор потоков.
+Implemented an agent-only Windows stream-router architecture.
 
-### Модель
+- Added router.config.example.json: arbitrary input IDs (file, RTMP, or any FFmpeg-readable URL), output IDs referencing only local destination variable names, and an input-to-many-outputs route matrix.
+- Added router.ps1 and start-router.bat. Each route/output connection starts an isolated FFmpeg worker and records its local PID. Commands: validate, start, status, stop.
+- Profiles: copy; horizontal-720 with scale/pad and square pixels; vertical-720 with scale/crop, square pixels, H.264, AAC 48 kHz.
+- Added validation for unique IDs, missing input/output links, empty routes, missing input files, unsupported types/profiles, and missing local destination variables for active outputs.
+- router.config.json and worker PID state are local-only and ignored by Git. No destination URL or key was added to Git.
+- README documents matrix configuration, agent-only operation, validation, start/stop/status, and parallel route isolation. Existing relay scripts/processes were not changed by the router test.
+- Checks passed: the copied example validated successfully using the local secret variables without printing them; a deliberately invalid duplicate-ID configuration failed with the expected validation error. Linter diagnostics reported no errors.
 
-- Входы: любое число источников. OBS (один или несколько) — только один из типов входа. Также нужны локальные видеофайлы и любые другие источники, которые FFmpeg может читать. Каждый источник — отдельный входной канал с уникальным ID, типом и параметрами.
-- Выходы: любое число платформ/назначений — YouTube, Kick, Twitch и другие. Каждый выход — отдельный выходной канал с уникальным ID. Его RTMP destination/ключ хранится исключительно в локальном игнорируемом `secrets.env` или эквивалентном local-only конфиге.
-- Маршрутизация: в конфигурации задаётся матрица связей `input -> outputs`. Один вход может одновременно идти на несколько выходов. Несколько входов могут параллельно идти на разные наборы выходов. Нельзя жёстко привязывать архитектуру к одному OBS, `/live`, `/live2`, YouTube или фиксированному числу площадок.
+Limitations: the Windows entrypoint is implemented. The existing Linux deployment remains on its legacy relay script; a Linux router entrypoint would be a separate migration. No external route was started during this implementation.
 
-### Что реализовать
-
-1. Напиши код архитектуры маршрутизатора сразу, не только план. Выбери простой поддерживаемый формат конфигурации (YAML, JSON или env + JSON) и добавь безопасный пример без URL/ключей.
-2. Админку, веб-интерфейс и пользовательские ручные формы не делай вообще. Добавь простой конфиг-файл с матрицей линковки входов на выходы. Управление выполняют только агенты: они правят этот конфиг и запускают/останавливают маршруты через конфигурационные и командные entrypoint-ы, без UI.
-3. Реализуй запуск и остановку маршрутов. Вход OBS/RTMP должен читаться через MediaMTX path или непосредственно через разрешённый URL; файловый вход должен поддерживать контролируемый loop. Для каждого маршрута используй отдельный FFmpeg worker/процесс или эквивалентную изоляцию.
-4. Применяй трансформации на уровне маршрута/выхода: copy, горизонтальный профиль, вертикальный 9:16 профиль с явными scale/crop-or-pad, `setsar=1`, H.264 и AAC 48 kHz. Горизонтальные и вертикальные выходы должны сосуществовать параллельно.
-5. Добавь в проект понятный entrypoint/скрипт запуска для Windows и, если затрагивается Linux-схема, соответствующий Linux entrypoint. Ничего не публикуй наружу без локально внесённого destination и отдельного явного запуска.
-6. Обнови README: структура входов/выходов, пример матрицы, где локально задать секреты, как запустить один маршрут и несколько параллельно, как проверить состояние.
-7. Добавь минимальную валидацию конфигурации: уникальные ID, существование ссылок input/output, отсутствие пустого destination variable для активного выхода, понятные ошибки.
-8. Проверь локально на безопасных placeholder/loopback-входах, не раскрывая секретов. Не меняй и не ломай существующий рабочий горизонтальный relay без необходимости: сохранить обратную совместимость либо явно документировать безопасный переход.
-
-### Отчёт и публикация
-
-Создай в outbox полный безопасный отчёт: какие файлы и структура изменены, как выглядит пример матрицы, как запускать, какие проверки выполнены и что осталось ограничением. Отдельно подтверди, что управление предназначено только для агентов через конфиг, без пользовательской админки. Затем закоммить все изменения и сделай `git push origin agent-board` напрямую в существующую ветку. Pull request не создавай.
