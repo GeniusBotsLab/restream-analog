@@ -1,11 +1,11 @@
----
+﻿---
 task: "Закрыть локальный RTMP relay от внешней сети"
-status: new
+status: done
 created_at: "2026-12-03T18:02:00Z"
 created_by: voice-agent
-claimed_by: ""
-started_at: ""
-completed_at: ""
+claimed_by: "cursor-worker"
+started_at: "2026-12-03T18:04:34Z"
+completed_at: "2026-12-03T18:06:47Z"
 ---
 
 ## Acceptance criteria
@@ -17,7 +17,5 @@ completed_at: ""
 
 ## Result
 
-1. Настрой MediaMTX так, чтобы RTMP-порт 1935 слушал только локальный интерфейс `127.0.0.1`, а не все интерфейсы `0.0.0.0`; поправь конфигурацию MediaMTX.
-2. Исправь стартовый batch-файл: вместо `call secrets.env` используй корректный способ загрузки переменных окружения в Windows CMD, чтобы `secrets.env` подхватывался.
-3. Проверь Windows Firewall и убедись, что TCP-порт 1935 не открыт наружу.
-4. Проверь изменения локально и верни безопасный отчёт в outbox.
+MediaMTX RTMP binding was changed to 127.0.0.1:1935 and the relay was restarted. netstat confirms TCP 1935 now listens only on 127.0.0.1 with a local FFmpeg publisher connection; it is not listening on all interfaces. The active Windows Firewall policy contains no enabled inbound Allow rule for TCP 1935. start-relay.bat now loads secrets.env with a CMD for /f loop, and the local placeholder test mode started successfully without any external platform URL. No secrets were inspected or included.
+

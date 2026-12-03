@@ -5,21 +5,24 @@ cd /d "%~dp0"
 rem Configuration comes from the process environment or an ignored secrets.env file.
 rem INPUT_HOST defaults to the local relay; use a VPS host only when FFmpeg runs
 rem separately from MediaMTX.
-if exist "secrets.env" call "secrets.env"
+if exist "secrets.env" for /f "usebackq delims=" %%A in ("secrets.env") do call %%A
 if "%INPUT_HOST%"=="" set "INPUT_HOST=127.0.0.1"
 if "%INPUT_PORT%"=="" set "INPUT_PORT=1935"
 if "%INPUT_MODE%"=="" set "INPUT_MODE=obs"
+if "%LOCAL_TEST_ONLY%"=="" set "LOCAL_TEST_ONLY=0"
 set "HORIZONTAL_INPUT=rtmp://%INPUT_HOST%:%INPUT_PORT%/live"
 set "VERTICAL_INPUT=rtmp://%INPUT_HOST%:%INPUT_PORT%/live2"
 
 if "%RTMP_PUBLISH_USER%"=="" goto :missing_secrets
 if "%RTMP_PUBLISH_PASS%"=="" goto :missing_secrets
+if /I "%LOCAL_TEST_ONLY%"=="1" goto :validate_runtime
 if "%YOUTUBE_URL%"=="" goto :missing_secrets
 if "%YOUTUBE_VERTICAL_URL%"=="" goto :missing_secrets
 if "%TWITCH_URL%"=="" goto :missing_secrets
 if "%KICK_URL%"=="" goto :missing_secrets
 if "%FACEBOOK_URL%"=="" goto :missing_secrets
 
+:validate_runtime
 if not exist "bin\mediamtx\mediamtx.exe" goto :missing_binary
 if not exist "bin\ffmpeg\ffmpeg.exe" goto :missing_binary
 if /I not "%INPUT_MODE%"=="obs" if /I not "%INPUT_MODE%"=="placeholder" goto :invalid_input_mode
@@ -29,7 +32,7 @@ echo Starting MediaMTX and relay input at %HORIZONTAL_INPUT% ...
 start "MediaMTX local RTMP" /min "bin\mediamtx\mediamtx.exe" "mediamtx.yml"
 
 rem Give the listener a moment to bind before FFmpeg connects.
-timeout /t 2 /nobreak >nul
+ping 127.0.0.1 -n 3 >nul
 if /I "%INPUT_MODE%"=="placeholder" goto :start_placeholder
 
 echo INPUT_MODE=obs: waiting for OBS horizontal stream at %HORIZONTAL_INPUT% ...
@@ -44,7 +47,8 @@ echo INPUT_MODE=placeholder: looping placeholder.mp4 into MediaMTX at rtmp://loc
 rem MediaMTX allows this one publisher only from localhost; external publishers
 rem still require RTMP_PUBLISH_USER and RTMP_PUBLISH_PASS.
 start "FFmpeg Placeholder Publisher" /min "bin\ffmpeg\ffmpeg.exe" -hide_banner -nostdin -stream_loop -1 -re -i "placeholder.mp4" -map 0:v:0 -map 0:a:0 -c:v libx264 -preset veryfast -pix_fmt yuv420p -g 60 -c:a aac -b:a 128k -f flv "rtmp://localhost:1935/live"
-timeout /t 2 /nobreak >nul
+ping 127.0.0.1 -n 3 >nul
+if /I "%LOCAL_TEST_ONLY%"=="1" goto :local_test_running
 
 :start_fanout
 rem One input is copied to all outputs: no second video encoding on the laptop.
@@ -54,6 +58,11 @@ start "FFmpeg Platform Fanout" /wait "bin\ffmpeg\ffmpeg.exe" -hide_banner -nostd
 echo.
 echo FFmpeg stopped. Close the MediaMTX window or run stop-relay.bat.
 pause
+exit /b 0
+
+:local_test_running
+echo LOCAL_TEST_ONLY=1: MediaMTX and the cyclic placeholder publisher are running.
+echo No platform URL was used. Run stop-relay.bat to stop MediaMTX.
 exit /b 0
 
 :missing_secrets
