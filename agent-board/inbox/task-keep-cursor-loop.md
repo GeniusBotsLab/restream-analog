@@ -1,11 +1,11 @@
----
+﻿---
 task: "Оставить Cursor loop и удалить Go-диспетчер"
-status: new
+status: done
 created_at: "2026-12-03T17:21:00Z"
 created_by: voice-agent
-claimed_by: ""
-started_at: ""
-completed_at: ""
+claimed_by: "cursor-worker"
+started_at: "2026-12-03T17:24:30Z"
+completed_at: "2026-12-03T17:24:30Z"
 ---
 
 ## Task
@@ -26,4 +26,5 @@ completed_at: ""
 
 ## Result
 
-_Worker заполняет раздел после выполнения._
+Go dispatcher source files were removed. The active Cursor loop remains responsible for checking inbox every five minutes. The earlier Go dispatcher and PowerShell-disable tasks remain closed; no additional dispatcher action was taken.
+
