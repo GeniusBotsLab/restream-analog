@@ -15,7 +15,9 @@ router.config.json
 *.log
 *.key
 auto.crt
+mediamtx.runtime.yml
 secrets.env
 secrets.env.linux
 horizontal-stream.local.env
+remote-obs-connection.local.env
 start-relay.local.bat

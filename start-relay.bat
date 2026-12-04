@@ -29,7 +29,7 @@ if /I not "%INPUT_MODE%"=="obs" if /I not "%INPUT_MODE%"=="placeholder" goto :in
 if /I "%INPUT_MODE%"=="placeholder" if not exist "placeholder.mp4" goto :missing_placeholder
 
 echo Starting MediaMTX and relay input at %HORIZONTAL_INPUT% ...
-start "MediaMTX local RTMP" /min "bin\mediamtx\mediamtx.exe" "mediamtx.yml"
+start "MediaMTX local RTMP" /min powershell.exe -NoProfile -ExecutionPolicy Bypass -File "start-mediamtx.ps1"
 
 rem Give the listener a moment to bind before FFmpeg connects.
 ping 127.0.0.1 -n 3 >nul

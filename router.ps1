@@ -75,7 +75,13 @@ try {
   if ($Action -eq 'stop') { Stop-RouterWorkers; Write-Output 'Router workers stopped.'; exit 0 }
   if ($Action -eq 'status') {
     if (-not (Test-Path $StateDir)) { Write-Output 'No router workers are recorded.' }
-    else { Get-ChildItem $StateDir -Filter '*.pid' -File | ForEach-Object { Write-Output "$($_.BaseName): $(Get-Content $_.FullName -Raw)" } }
+    else {
+      Get-ChildItem $StateDir -Filter '*.pid' -File | ForEach-Object {
+        $processId = [int](Get-Content $_.FullName -Raw)
+        $state = if (Get-Process -Id $processId -ErrorAction SilentlyContinue) { 'running' } else { 'stopped' }
+        Write-Output "$($_.BaseName): $state (PID $processId)"
+      }
+    }
     exit 0
   }
   if (-not (Test-Path $Ffmpeg)) { throw 'FFmpeg binary is missing from bin\ffmpeg\ffmpeg.exe.' }
