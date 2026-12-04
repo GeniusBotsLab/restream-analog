@@ -1,8 +1,9 @@
 [CmdletBinding()]
 param(
   [ValidateSet('validate', 'start', 'stop', 'status')]
-  [string] $Command = 'validate',
-  [string] $Config = 'router.config.json'
+  [string] $Action = 'validate',
+  [string] $Config = 'router.config.json',
+  [string] $Route
 )
 
 $ErrorActionPreference = 'Stop'
@@ -29,19 +30,19 @@ function Read-LocalEnv {
   return $values
 }
 
-function Get-InputArgs($input) {
-  if ($input.type -eq 'file') {
-    $path = Join-Path $Root $input.path
-    if (-not (Test-Path $path)) { throw "Input '$($input.id)' file is missing: $($input.path)" }
+function Get-InputArgs($streamInput) {
+  if ($streamInput.type -eq 'file') {
+    $path = Join-Path $Root $streamInput.path
+    if (-not (Test-Path $path)) { throw "Input '$($streamInput.id)' file is missing: $($streamInput.path)" }
     $args = @()
-    if ($input.loop -eq $true) { $args += '-stream_loop', '-1', '-re' }
+    if ($streamInput.loop -eq $true) { $args += '-stream_loop', '-1', '-re' }
     return $args + @('-i', $path)
   }
-  if ($input.type -eq 'rtmp' -or $input.type -eq 'ffmpeg') {
-    if ([string]::IsNullOrWhiteSpace($input.url)) { throw "Input '$($input.id)' has no url." }
-    return @('-i', $input.url)
+  if ($streamInput.type -eq 'rtmp' -or $streamInput.type -eq 'ffmpeg') {
+    if ([string]::IsNullOrWhiteSpace($streamInput.url)) { throw "Input '$($streamInput.id)' has no url." }
+    return @('-i', $streamInput.url)
   }
-  throw "Input '$($input.id)' has unsupported type '$($input.type)'."
+  throw "Input '$($streamInput.id)' has unsupported type '$($streamInput.type)'."
 }
 
 function Get-OutputArgs($output, $destination) {
@@ -62,39 +63,45 @@ function Read-ValidatedConfig {
   $outputIds = @($cfg.outputs | ForEach-Object id)
   if ($inputIds.Count -ne (@($inputIds | Select-Object -Unique).Count)) { throw 'Input IDs must be unique.' }
   if ($outputIds.Count -ne (@($outputIds | Select-Object -Unique).Count)) { throw 'Output IDs must be unique.' }
-  foreach ($route in $cfg.routes) {
-    if ($inputIds -notcontains $route.input) { throw "Route '$($route.id)' references unknown input '$($route.input)'." }
-    if (-not $route.outputs -or @($route.outputs).Count -eq 0) { throw "Route '$($route.id)' has no outputs." }
-    foreach ($id in $route.outputs) { if ($outputIds -notcontains $id) { throw "Route '$($route.id)' references unknown output '$id'." } }
+  foreach ($configRoute in $cfg.routes) {
+    if ($inputIds -notcontains $configRoute.input) { throw "Route '$($configRoute.id)' references unknown input '$($configRoute.input)'." }
+    if (-not $configRoute.outputs -or @($configRoute.outputs).Count -eq 0) { throw "Route '$($configRoute.id)' has no outputs." }
+    foreach ($id in $configRoute.outputs) { if ($outputIds -notcontains $id) { throw "Route '$($configRoute.id)' references unknown output '$id'." } }
   }
   return $cfg
 }
 
 try {
-  if ($Command -eq 'stop') { Stop-RouterWorkers; Write-Output 'Router workers stopped.'; exit 0 }
-  if ($Command -eq 'status') {
-    if (-not (Test-Path $StateDir)) { Write-Output 'No router workers are recorded.'; exit 0 }
-    Get-ChildItem $StateDir -Filter '*.pid' -File | ForEach-Object { Write-Output "$($_.BaseName): $(Get-Content $_.FullName -Raw)" }
+  if ($Action -eq 'stop') { Stop-RouterWorkers; Write-Output 'Router workers stopped.'; exit 0 }
+  if ($Action -eq 'status') {
+    if (-not (Test-Path $StateDir)) { Write-Output 'No router workers are recorded.' }
+    else { Get-ChildItem $StateDir -Filter '*.pid' -File | ForEach-Object { Write-Output "$($_.BaseName): $(Get-Content $_.FullName -Raw)" } }
     exit 0
   }
   if (-not (Test-Path $Ffmpeg)) { throw 'FFmpeg binary is missing from bin\ffmpeg\ffmpeg.exe.' }
   $cfg = Read-ValidatedConfig
+  $routesToRun = @($cfg.routes)
+  if (-not [string]::IsNullOrWhiteSpace($Route)) {
+    $routesToRun = @($cfg.routes | Where-Object id -eq $Route)
+    if ($routesToRun.Count -ne 1) { throw "Route '$Route' does not exist." }
+  }
   $envValues = Read-LocalEnv
-  $activeOutputIds = @($cfg.routes | ForEach-Object { $_.outputs } | Select-Object -Unique)
+  $activeOutputIds = @($routesToRun | ForEach-Object { $_.outputs } | Select-Object -Unique)
   foreach ($output in ($cfg.outputs | Where-Object { $activeOutputIds -contains $_.id })) {
     if ([string]::IsNullOrWhiteSpace($output.destinationVar)) { throw "Output '$($output.id)' has no destinationVar." }
     if (-not $envValues.ContainsKey($output.destinationVar) -or [string]::IsNullOrWhiteSpace($envValues[$output.destinationVar])) { throw "Output '$($output.id)' requires local secret '$($output.destinationVar)'." }
   }
-  if ($Command -eq 'validate') { Write-Output "Configuration '$Config' is valid."; exit 0 }
+  if ($Action -eq 'validate') { Write-Output "Configuration '$Config' is valid."; exit 0 }
   New-Item -ItemType Directory -Force $StateDir | Out-Null
-  foreach ($route in $cfg.routes) {
-    $input = $cfg.inputs | Where-Object id -eq $route.input | Select-Object -First 1
-    foreach ($outputId in $route.outputs) {
+  foreach ($selectedRoute in $routesToRun) {
+    $routeInput = $cfg.inputs | Where-Object { $_.id -eq $selectedRoute.input } | Select-Object -First 1
+    foreach ($outputId in @($selectedRoute.outputs)) {
       $output = $cfg.outputs | Where-Object id -eq $outputId | Select-Object -First 1
-      $args = @('-hide_banner','-nostdin') + (Get-InputArgs $input) + (Get-OutputArgs $output $envValues[$output.destinationVar])
-      $process = Start-Process -FilePath $Ffmpeg -ArgumentList $args -WorkingDirectory $Root -PassThru
-      Set-Content (Join-Path $StateDir "$($route.id)--$($output.id).pid") $process.Id -NoNewline
-      Write-Output "Started $($route.id) -> $($output.id) (PID $($process.Id))."
+      $args = @('-hide_banner','-nostdin') + (Get-InputArgs $routeInput) + (Get-OutputArgs $output $envValues[$output.destinationVar])
+      $logPath = Join-Path $StateDir "$($selectedRoute.id)--$($output.id).log"
+      $process = Start-Process -FilePath $Ffmpeg -ArgumentList $args -WorkingDirectory $Root -RedirectStandardError $logPath -PassThru
+      Set-Content (Join-Path $StateDir "$($selectedRoute.id)--$($output.id).pid") $process.Id -NoNewline
+      Write-Output "Started $($selectedRoute.id) -> $($output.id) (PID $($process.Id))."
     }
   }
 }
