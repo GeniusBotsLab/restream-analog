@@ -1,11 +1,19 @@
 # RTMP inputs for OBS: horizontal /live and vertical /live2.
 # On a VPS this listens on all interfaces. Set RTMP_PUBLISH_USER and
 # RTMP_PUBLISH_PASS in the service environment; do not put their values here.
-logLevel: info
+logLevel: debug
+logDestinations: [file]
+logFile: mediamtx-receiver.log
+
+readTimeout: 30s
+writeTimeout: 30s
+writeQueueSize: 1024
 
 rtmp: true
 rtmpAddress: 0.0.0.0:1935
 rtmpEncryption: "no"
+rtsp: false
+moq: false
 
 # Keep management and playback services disabled for this relay.
 api: false
@@ -46,7 +54,7 @@ authInternalUsers:
 paths:
   live:
     source: publisher
-    overridePublisher: false
+    overridePublisher: true
   live2:
     source: publisher
-    overridePublisher: false
+    overridePublisher: true
