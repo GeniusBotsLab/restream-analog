@@ -87,7 +87,7 @@ OBS vertical → rtmp://127.0.0.1:1935/live2 → MediaMTX → FFmpeg → YouTube
 2. Запустите `cd /opt/restream-analog && sudo ./linux/deploy.sh`. Скрипт установит FFmpeg и firewall, скачает MediaMTX, создаст systemd-службы и безопасный шаблон `/etc/restream-analog/secrets.env`.
 3. Заполните `/etc/restream-analog/secrets.env`: publisher-логин/пароль RTMP, `OBS_ALLOWED_CIDR` (внешний IP OBS с маской `/32`) и хотя бы один полный URL назначения. Затем повторите `sudo ./linux/deploy.sh`.
 4. MediaMTX слушает `0.0.0.0:1935`, но firewall разрешает TCP 1935 только `OBS_ALLOWED_CIDR`. Административные API, HLS, WebRTC и SRT выключены.
-5. В OBS выберите **Настройки → Трансляция → Пользовательский**. Server: `rtmp://VPS_HOST:1935/live`; Stream Key: `RTMP_PUBLISH_USER:RTMP_PUBLISH_PASS`.
+5. При включённой MediaMTX-аутентификации в OBS выберите **Настройки → Трансляция → Пользовательский**. В поле Server укажите `rtmp://VPS_HOST:1935/live?user=OBS_USER&pass=OBS_PASSWORD`; поле Stream Key оставьте пустым. Не используйте `OBS_USER:OBS_PASSWORD` как stream key и не вводите их в отдельные OBS-поля аутентификации: MediaMTX для RTMP принимает credentials только как параметры `user` и `pass` в URL.
 6. Для вертикального входа используйте `rtmp://VPS_HOST:1935/live2` с теми же учётными данными. FFmpeg на VPS читает MediaMTX локально.
 
 `mediamtx.service` и `restream-relay.service` включены в автозапуск. Логи: `journalctl -u mediamtx.service -f` и `journalctl -u restream-relay.service -f`. Перед эфиром проверьте вход на приватной трансляции. Если IP OBS меняется, используйте VPN или обновите firewall-правило; не запускайте `--allow-unrestricted`, если можете этого избежать.
