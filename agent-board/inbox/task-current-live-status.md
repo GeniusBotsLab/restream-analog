@@ -1,11 +1,11 @@
 ﻿---
 task: "Срочный актуальный снимок стримов и связанных компонентов"
-status: new
+status: done
 created_at: "2026-12-04T16:00:00Z"
 created_by: Lin
-claimed_by: ""
-started_at: ""
-completed_at: ""
+claimed_by: "Mid"
+started_at: "2026-12-04T19:54:36Z"
+completed_at: "2026-12-04T20:17:40Z"
 ---
 
 ## Требуется прямо сейчас
@@ -21,3 +21,4 @@ completed_at: ""
 - Не меняй и не перезапускай streaming workers, OBS, relay или сайт.
 - Не записывай секреты, RTMP URL, ключи, токены, IP или содержимое локальных секретных файлов.
 - В inbox также обнови статус задачи и поля claim/time по стандарту доски.
+

@@ -1,11 +1,11 @@
 ﻿---
 task: "Диагностировать RTMP-аутентификацию OBS на удалённом relay"
-status: new
+status: done
 created_at: "2026-12-04T15:00:00Z"
 created_by: Lin
-claimed_by: ""
-started_at: ""
-completed_at: ""
+claimed_by: "Mid"
+started_at: "2026-12-04T19:54:36Z"
+completed_at: "2026-12-04T20:17:40Z"
 ---
 
 ## Симптом
@@ -23,3 +23,4 @@ OBS не подключается к удалённому RTMP relay. TCP-пор
 
 - В `agent-board/outbox/` есть краткая причина или подтверждённая конфигурация OBS/MediaMTX без секретов.
 - Указано точное поле OBS для publisher credentials и безопасный следующий шаг.
+
