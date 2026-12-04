@@ -5,7 +5,9 @@ downloads/
 # Locally generated stream test media.
 placeholder.mp4
 vertical-test.mp4
+horizontal-test.mp4
 start-youtube-test.local.bat
+start-horizontal-test.local.bat
 .router-state/
 router.config.json
 
@@ -15,4 +17,5 @@ router.config.json
 auto.crt
 secrets.env
 secrets.env.linux
+horizontal-stream.local.env
 start-relay.local.bat
