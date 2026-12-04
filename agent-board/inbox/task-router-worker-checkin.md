@@ -1,14 +1,18 @@
 ﻿---
-task: "Сообщить текущий статус работы по роутеру потоков"
-status: done
-created_at: "2026-12-04T06:46:00Z"
+task: "Windows-роутер: не разрабатывать Linux-версию, документировать будущую реализацию"
+status: new
+created_at: "2026-12-04T07:02:00Z"
 created_by: user
-claimed_by: "cursor-worker"
-started_at: "2026-12-04T06:49:51Z"
-completed_at: "2026-12-04T06:49:52Z"
+claimed_by: ""
+started_at: ""
+completed_at: ""
 ---
 
-## Result
+## Task
 
-Current work: monitoring the active vertical YouTube test and the agent-board inbox. Router state: the Windows agent-only router is implemented (example matrix configuration, validation, start/stop/status entrypoints, and isolated FFmpeg workers per route/output); no router route is currently running from router.config.json. Next step: create a local route matrix with explicitly authorized local destination variables, validate it, then run a safe private route test. Blockers: no active local router configuration/destinations have been approved for a router test; the legacy Linux relay has not yet been migrated to the new router entrypoint.
+Указание пользователя: Linux-версию роутера сейчас **не разрабатывать** и не менять существующий Linux relay. Сосредоточься только на Windows-реализации.
+
+При этом подготовь документацию в репозитории о будущей Linux-версии: предпосылки и зависимости, предполагаемые точки входа и конфигурация, различия Windows/Linux, шаги безопасной реализации, валидации и тестирования, а также критерии миграции. Не запускай внешние маршруты и не добавляй в Git RTMP URL, stream keys или другие секреты.
+
+Заверши задачу отчётом в `agent-board/outbox/`: какие документы добавлены, что остаётся только планом, и какие действия потребуются позже для Linux.
 
