@@ -1,10 +1,10 @@
 ﻿---
 type: "clarification_request"
-status: new
+status: done
 created_at: "2026-12-04T08:27:00Z"
 created_by: user
-responded_by: ""
-responded_at: ""
+responded_by: "Mid"
+responded_at: "2026-12-04T09:55:59Z"
 ---
 
 ## Запрос разъяснения, без изменений и запусков
@@ -20,3 +20,4 @@ responded_at: ""
 5. Как после ручного заполнения `VK_URL` безопасно проверить конфигурацию, не начиная внешний эфир.
 
 Не проси и не публикуй RTMP URL, stream key либо содержимое `secrets.env`. Не создавай и не изменяй конфигурационные файлы; ответ — только пояснение.
+

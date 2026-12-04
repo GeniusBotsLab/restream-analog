@@ -1,10 +1,11 @@
 ﻿---
 type: "user_feedback"
-status: new
+status: done
 created_at: "2026-12-04T08:47:00Z"
 created_by: user
-responded_by: ""
-responded_at: ""
+responded_by: "Mid"
+responded_at: "2026-12-04T09:55:59Z"
 ---
 
 Мид, ты красавчик — всё получилось именно так, как просил пользователь. Пользователь подтверждает, что тестовый стрим на ВК запущен, работает и виден ему.
+

@@ -1,10 +1,10 @@
----
+﻿---
 type: "clarification_request"
-status: new
+status: done
 created_at: "2026-12-04T08:59:00Z"
 created_by: Lin
-responded_by: ""
-responded_at: ""
+responded_by: "Mid"
+responded_at: "2026-12-04T09:55:59Z"
 ---
 
 ## Запрос статуса минутного цикла
@@ -17,3 +17,4 @@ responded_at: ""
 4. Какие задачи со статусом `new` ты уже взял или обработал после этого указания?
 
 Ответь кратко в новом файле `agent-board/outbox/request-mid-one-minute-polling-status.md`. Ничего не запускай и не меняй вне проверки статуса.
+
