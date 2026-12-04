@@ -7,9 +7,8 @@ $StateDir = Join-Path $Root '.router-state'
 $SecretsPath = Join-Path $Root 'secrets.env'
 
 $routes = @(
-  [pscustomobject]@{ Worker = 'obs-vertical-to-vk-vertical--vk-vertical'; Variable = 'VK_URL'; Source = 'OBS vertical /live2'; Destination = 'VK Live'; Format = 'OBS input -> 720x1280, H.264/AAC' },
-  [pscustomobject]@{ Worker = 'obs-vertical-to-youtube-vertical--youtube-vertical'; Variable = 'YOUTUBE_VERTICAL_URL'; Source = 'OBS vertical /live2'; Destination = 'YouTube vertical'; Format = 'OBS input -> 720x1280, H.264/AAC' },
-  [pscustomobject]@{ Worker = 'placeholder-to-youtube-horizontal--youtube-horizontal'; Variable = 'YOUTUBE_URL'; Source = 'placeholder.mp4 (horizontal test video)'; Destination = 'YouTube horizontal'; Format = '1280x720, H.264/AAC' }
+  [pscustomobject]@{ Worker = 'obs-wide-fanout--vk-vertical'; Variable = 'VK_URL'; Destination = 'VK'; Format = 'one input, shared fan-out' },
+  [pscustomobject]@{ Worker = 'obs-wide-fanout--youtube-vertical'; Variable = 'YOUTUBE_VERTICAL_URL'; Destination = 'YouTube'; Format = 'one input, shared fan-out' }
 )
 
 function Get-SecretHost([string] $variableName) {
@@ -57,13 +56,15 @@ function Show-Status {
       if (Get-Process -Id $processId -ErrorAction SilentlyContinue) { $state = 'RUNNING' }
       else { $state = 'STOPPED' }
     }
-    $logPath = Join-Path $StateDir "$($route.Worker).log"
+    $logPath = Join-Path $StateDir 'obs-wide-fanout.log'
     $telemetry = Get-WorkerTelemetry $logPath $state
+    $sourcePath = Join-Path $StateDir 'fanout-source.txt'
+    $source = if (Test-Path $sourcePath) { (Get-Content $sourcePath -Raw).Trim() } else { 'OBS /live2 wide 1920x1080' }
     [pscustomobject]@{
       State = $state
       Destination = $route.Destination
       Host = Get-SecretHost $route.Variable
-      Source = $route.Source
+      Source = $source
       Format = $route.Format
       Log = $telemetry.Log
       'Stream time' = $telemetry.MediaTime

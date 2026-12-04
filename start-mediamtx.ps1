@@ -30,4 +30,4 @@ $config = $config.Replace('${RTMP_PUBLISH_PASS}', $values['RTMP_PUBLISH_PASS'])
 [System.IO.File]::WriteAllText($RuntimePath, $config, (New-Object System.Text.UTF8Encoding($false)))
 
 Get-Process mediamtx -ErrorAction SilentlyContinue | Stop-Process -Force
-Start-Process -FilePath $BinaryPath -ArgumentList 'mediamtx.runtime.yml' -WorkingDirectory $Root | Out-Null
+Start-Process -FilePath $BinaryPath -ArgumentList 'mediamtx.runtime.yml' -WorkingDirectory $Root -WindowStyle Hidden | Out-Null

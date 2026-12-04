@@ -40,7 +40,7 @@ function Get-InputArgs($streamInput) {
   }
   if ($streamInput.type -eq 'rtmp' -or $streamInput.type -eq 'ffmpeg') {
     if ([string]::IsNullOrWhiteSpace($streamInput.url)) { throw "Input '$($streamInput.id)' has no url." }
-    return @('-i', $streamInput.url)
+    return @('-rw_timeout','5000000','-i',$streamInput.url)
   }
   throw "Input '$($streamInput.id)' has unsupported type '$($streamInput.type)'."
 }
@@ -101,8 +101,24 @@ try {
   New-Item -ItemType Directory -Force $StateDir | Out-Null
   foreach ($selectedRoute in $routesToRun) {
     $routeInput = $cfg.inputs | Where-Object { $_.id -eq $selectedRoute.input } | Select-Object -First 1
-    foreach ($outputId in @($selectedRoute.outputs)) {
-      $output = $cfg.outputs | Where-Object id -eq $outputId | Select-Object -First 1
+    $routeOutputs = @($selectedRoute.outputs | ForEach-Object { $cfg.outputs | Where-Object id -eq $_ | Select-Object -First 1 })
+    $copyOnly = @($routeOutputs | Where-Object profile -ne 'copy').Count -eq 0
+    if ($routeOutputs.Count -gt 1 -and $copyOnly) {
+      $tee = ($routeOutputs | ForEach-Object {
+        $url = $envValues[$_.destinationVar] -replace '\\','\\' -replace ':','\:'
+        "[onfail=ignore:f=flv:flvflags=no_duration_filesize]$url"
+      }) -join '|'
+      $args = @('-hide_banner','-nostdin') + (Get-InputArgs $routeInput) + @('-map','0:v:0','-map','0:a?','-c','copy','-f','tee',$tee)
+      $logPath = Join-Path $StateDir "$($selectedRoute.id).log"
+      $process = Start-Process -FilePath $Ffmpeg -ArgumentList $args -WorkingDirectory $Root -RedirectStandardError $logPath -PassThru
+      Set-Content (Join-Path $StateDir "$($selectedRoute.id).pid") $process.Id -NoNewline
+      foreach ($output in $routeOutputs) {
+        Set-Content (Join-Path $StateDir "$($selectedRoute.id)--$($output.id).pid") $process.Id -NoNewline
+      }
+      Write-Output "Started $($selectedRoute.id) -> $($routeOutputs.id -join ', ') as one process (PID $($process.Id))."
+      continue
+    }
+    foreach ($output in $routeOutputs) {
       $args = @('-hide_banner','-nostdin') + (Get-InputArgs $routeInput) + (Get-OutputArgs $output $envValues[$output.destinationVar])
       $logPath = Join-Path $StateDir "$($selectedRoute.id)--$($output.id).log"
       $process = Start-Process -FilePath $Ffmpeg -ArgumentList $args -WorkingDirectory $Root -RedirectStandardError $logPath -PassThru
