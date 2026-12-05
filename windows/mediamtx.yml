@@ -1,0 +1,60 @@
+# RTMP inputs for OBS: horizontal /live and vertical /live2.
+# This is the Windows/local profile. Credentials are substituted into
+# mediamtx.runtime.yml from the ignored secrets.env file before startup.
+logLevel: debug
+logDestinations: [file]
+logFile: mediamtx-receiver.log
+
+readTimeout: 30s
+writeTimeout: 30s
+writeQueueSize: 1024
+
+rtmp: true
+rtmpAddress: 0.0.0.0:1935
+rtmpEncryption: "no"
+rtsp: false
+moq: false
+
+# Keep management and playback services disabled for this relay.
+api: false
+metrics: false
+pprof: false
+hls: false
+webrtc: false
+srt: false
+
+# Publishers need credentials. FFmpeg is allowed to read only the two relay paths.
+authMethod: internal
+authInternalUsers:
+  # FFmpeg's local placeholder publisher is trusted only from this machine.
+  # It needs no credentials because credentials are reserved for OBS publishers.
+  - user: any
+    ips: ["127.0.0.1", "::1"]
+    permissions:
+      - action: publish
+        path: live
+  - user: ${RTMP_PUBLISH_USER}
+    pass: ${RTMP_PUBLISH_PASS}
+    # OBS_PUBLISHER_IP: 127.0.0.1 is the safe local default.
+    # To allow a remote OBS publisher, set OBS_REMOTE_PUBLISHER_IP in the
+    # ignored remote-obs-connection.local.env file or pass -PublisherIp.
+    ips: ["127.0.0.1"]
+    permissions:
+      - action: publish
+        path: live
+      - action: publish
+        path: live2
+  - user: any
+    permissions:
+      - action: read
+        path: live
+      - action: read
+        path: live2
+
+paths:
+  live:
+    source: publisher
+    overridePublisher: true
+  live2:
+    source: publisher
+    overridePublisher: true

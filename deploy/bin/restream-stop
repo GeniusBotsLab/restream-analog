@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+has_systemd_unit() {
+    command -v systemctl >/dev/null 2>&1 &&
+        systemctl list-unit-files restream-router.service --no-legend 2>/dev/null |
+        grep -q '^restream-router\.service[[:space:]]'
+}
+
+state_dir_from_config() {
+    python3 - "$1" <<'PY'
+import json
+import sys
+
+with open(sys.argv[1], encoding="utf-8") as config_file:
+    config = json.load(config_file)
+
+print(config["paths"]["state_dir"])
+PY
+}
+
+if has_systemd_unit; then
+    exec systemctl stop restream-router.service
+fi
+
+config=${RESTREAM_CONFIG:-config/routes.json}
+env_file=${RESTREAM_ENV:-config/secrets.env}
+state_dir=$(state_dir_from_config "$config")
+pid_file=$state_dir/router.pid
+
+python3 -m restream_router control stop all --config "$config" --env-file "$env_file" || true
+
+if [[ -f $pid_file ]]; then
+    router_pid=$(<"$pid_file")
+    if [[ $router_pid =~ ^[0-9]+$ ]] && kill -0 "$router_pid" 2>/dev/null; then
+        kill "$router_pid" || true
+        printf 'Sent SIGTERM to restream-router PID %s\n' "$router_pid"
+    fi
+    rm -f -- "$pid_file"
+fi

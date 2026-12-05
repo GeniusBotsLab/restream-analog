@@ -1,0 +1,7 @@
+/var/log/restream-analog/*.log {
+    daily
+    rotate 14
+    compress
+    copytruncate
+    missingok
+}

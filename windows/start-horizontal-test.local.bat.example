@@ -1,0 +1,29 @@
+@echo off
+setlocal EnableExtensions DisableDelayedExpansion
+cd /d "%~dp0"
+
+if not exist "horizontal-stream.local.env" goto :missing_config
+for /f "usebackq delims=" %%A in ("horizontal-stream.local.env") do call %%A
+if "%HORIZONTAL_TEST_URL%"=="" goto :missing_url
+if not exist "horizontal-test.mp4" goto :missing_video
+if not exist "bin\ffmpeg\ffmpeg.exe" goto :missing_ffmpeg
+
+echo Starting isolated horizontal external test. Press Ctrl+C in this window to stop.
+"bin\ffmpeg\ffmpeg.exe" -hide_banner -nostdin -stream_loop -1 -re -i "horizontal-test.mp4" -map 0:v:0 -map 0:a:0 -c:v libx264 -preset veryfast -pix_fmt yuv420p -r 30 -g 60 -b:v 4500k -maxrate 4500k -bufsize 9000k -c:a aac -ar 48000 -b:a 128k -f flv "%HORIZONTAL_TEST_URL%"
+exit /b %errorlevel%
+
+:missing_config
+echo Missing horizontal-stream.local.env. Copy horizontal-stream.local.env.example, then add the second RTMP URL locally.
+exit /b 1
+
+:missing_url
+echo HORIZONTAL_TEST_URL is empty.
+exit /b 1
+
+:missing_video
+echo Missing horizontal-test.mp4.
+exit /b 1
+
+:missing_ffmpeg
+echo Missing bin\ffmpeg\ffmpeg.exe.
+exit /b 1

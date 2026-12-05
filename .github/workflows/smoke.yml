@@ -1,0 +1,33 @@
+name: Smoke
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Download MediaMTX
+        env:
+          MEDIAMTX_VERSION: v1.22.1
+        run: |
+          set -Eeuo pipefail
+          curl -fsSL \
+            "https://github.com/bluenviron/mediamtx/releases/download/${MEDIAMTX_VERSION}/mediamtx_${MEDIAMTX_VERSION}_linux_amd64.tar.gz" \
+            -o /tmp/mediamtx.tar.gz
+          tar -xzf /tmp/mediamtx.tar.gz -C /tmp
+          install -m 0755 /tmp/mediamtx ./bin/mediamtx
+      - name: Run smoke tests
+        run: |
+          if [ -x tests/smoke.sh ]; then
+            tests/smoke.sh
+          else
+            echo "tests/smoke.sh отсутствует; MediaMTX успешно загружен."
+          fi
