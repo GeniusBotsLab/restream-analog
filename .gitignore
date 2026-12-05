@@ -1,23 +1,35 @@
-# Downloaded archives and executable binaries are intentionally local-only.
-bin/
-downloads/
-
-# Locally generated stream test media.
-placeholder.mp4
-vertical-test.mp4
-horizontal-test.mp4
-start-youtube-test.local.bat
-start-horizontal-test.local.bat
-.router-state/
+# Секреты и локальная конфигурация.
+secrets.env
+config/secrets.env
+*.env
+!*.env.example
+*.key
+*.pem
+*.crt
+auto.key
+auto.crt
+config/routes.json
 router.config.json
 
-# Never publish stream keys or local logs.
+# Логи и состояние выполнения.
 *.log
-*.key
-auto.crt
+logs/
+.router-state/
+state/
 mediamtx.runtime.yml
-secrets.env
-secrets.env.linux
-horizontal-stream.local.env
-remote-obs-connection.local.env
-start-relay.local.bat
+
+# Скачанные и сгенерированные локальные бинарные файлы.
+ /bin/
+windows/bin/
+downloads/
+
+# Локальные медиафайлы.
+*.mp4
+*.flv
+
+# Python.
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/

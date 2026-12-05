@@ -1,0 +1,72 @@
+title = "restream-analog gitleaks configuration"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Known stream URL placeholders and non-secret example values"
+regexTarget = "secret"
+stopwords = [
+  "REPLACE_",
+  "YOUR_",
+]
+regexes = [
+  '''(?i)^(?:SECRETVALUE|another-value|key)$''',
+  '''^\$\{[A-Z_][A-Z0-9_]*\}$''',
+]
+
+[[rules]]
+id = "stream-url-with-path-key"
+description = "RTMP, RTMPS or SRT URL with a long stream key in the final path segment"
+regex = '''(?i)\b(?:rtmp|rtmps|srt)://[A-Za-z0-9.-]+(?::\d+)?/(?:[A-Za-z0-9._~-]+/)*([A-Za-z0-9_-][A-Za-z0-9._~-]{11,})(?:[?#"'`\s]|$)'''
+secretGroup = 1
+keywords = ["rtmp://", "rtmps://", "srt://"]
+
+  [[rules.allowlists]]
+  description = "Local stream endpoints are not platform credentials"
+  regexTarget = "match"
+  regexes = [
+    '''(?i)\b(?:rtmp|rtmps|srt)://(?:localhost|127(?:\.\d{1,3}){3})(?::[^/\s?#"']+)?(?:/|[?#"'`\s]|$)''',
+  ]
+
+  [[rules.allowlists]]
+  description = "Documentation host placeholders are not platform credentials"
+  regexTarget = "match"
+  regexes = [
+    '''(?i)\b(?:rtmp|rtmps|srt)://(?:HOST|VPS_HOST)(?::[^/\s?#"']+)?(?:/|[?#"'`\s]|$)''',
+  ]
+
+  [[rules.allowlists]]
+  description = "Internal router paths do not contain platform stream keys"
+  regexTarget = "match"
+  regexes = [
+    '''(?i)\b(?:rtmp|rtmps|srt)://[^/\s:@?#]+(?::[^/\s@?#]+)?/(?:[^/?#\s]+/)*(?:in|out|bus)(?:/|[?#"'`\s]|$)''',
+  ]
+
+[[rules]]
+id = "stream-url-secret-query"
+description = "Stream URL query parameter containing a long credential value"
+regex = '''(?i)\b(?:rtmp|rtmps|srt)://[^\s"']*?[?&](?:pass|password|passphrase|key|token|streamid)=([^&\s"'`]{12,})(?:[&\s"'`]|$)'''
+secretGroup = 1
+keywords = ["pass=", "password=", "passphrase=", "key=", "token=", "streamid="]
+
+  [[rules.allowlists]]
+  description = "Local stream endpoints are not platform credentials"
+  regexTarget = "match"
+  regexes = [
+    '''(?i)\b(?:rtmp|rtmps|srt)://(?:localhost|127(?:\.\d{1,3}){3})(?::[^/\s?#"']+)?(?:/|[?#"'`\s]|$)''',
+  ]
+
+  [[rules.allowlists]]
+  description = "Documentation host placeholders are not platform credentials"
+  regexTarget = "match"
+  regexes = [
+    '''(?i)\b(?:rtmp|rtmps|srt)://(?:HOST|VPS_HOST)(?::[^/\s?#"']+)?(?:/|[?#"'`\s]|$)''',
+  ]
+
+  [[rules.allowlists]]
+  description = "Internal router paths do not contain platform stream keys"
+  regexTarget = "match"
+  regexes = [
+    '''(?i)\b(?:rtmp|rtmps|srt)://[^/\s:@?#]+(?::[^/\s@?#]+)?/(?:[^/?#\s]+/)*(?:in|out|bus)(?:/|[?#"'`\s]|$)''',
+  ]
