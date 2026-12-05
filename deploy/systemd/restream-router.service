@@ -1,0 +1,31 @@
+[Unit]
+Description=restream-analog router and managed MediaMTX
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=restream
+Group=restream
+WorkingDirectory=/opt/restream-analog
+LogsDirectory=restream-analog
+StateDirectory=restream-analog
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStartPre=/usr/bin/python3 -m restream_router check-config --config /etc/restream-analog/routes.json --env-file /etc/restream-analog/secrets.env
+ExecStart=/usr/bin/python3 -m restream_router run --config /etc/restream-analog/routes.json --env-file /etc/restream-analog/secrets.env
+Restart=always
+RestartSec=3
+KillMode=mixed
+TimeoutStopSec=20
+LimitNOFILE=65536
+
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/log/restream-analog /var/lib/restream-analog
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

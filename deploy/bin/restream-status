@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+has_systemd_unit() {
+    command -v systemctl >/dev/null 2>&1 &&
+        systemctl list-unit-files restream-router.service --no-legend 2>/dev/null |
+        grep -q '^restream-router\.service[[:space:]]'
+}
+
+if has_systemd_unit; then
+    exec systemctl status restream-router.service
+fi
+
+config=${RESTREAM_CONFIG:-config/routes.json}
+env_file=${RESTREAM_ENV:-config/secrets.env}
+
+exec python3 -m restream_router status --config "$config" --env-file "$env_file"
