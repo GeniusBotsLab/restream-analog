@@ -168,6 +168,14 @@ class PipeRelay:
         with self._condition:
             return self._destination_broken
 
+    def wait_bytes_relayed(self, count: int, timeout: float | None = None) -> bool:
+        """Wait until at least *count* bytes have been relayed."""
+        with self._condition:
+            return self._condition.wait_for(
+                lambda: self._bytes_relayed >= count,
+                timeout=timeout,
+            )
+
     def start(self) -> None:
         with self._condition:
             if self._started:
@@ -450,6 +458,7 @@ class PipeRelay:
                     if written > 0:
                         with self._condition:
                             self._bytes_relayed += written
+                            self._condition.notify_all()
                         pending = pending[written:]
                     if not pending:
                         pending_destination = None
@@ -503,9 +512,10 @@ class PipeRelay:
                 except queue.Empty:
                     pass
 
-    @staticmethod
     def _run_windows_write(
+        self,
         destination: BinaryIO,
+        destination_generation: int,
         packets: bytes,
         completed: threading.Event,
         result: dict[str, BaseException | None],
@@ -515,6 +525,14 @@ class PipeRelay:
             flush = getattr(destination, "flush", None)
             if flush is not None:
                 flush()
+            with self._condition:
+                if (
+                    not self._stopping
+                    and self._destination is destination
+                    and self._destination_generation == destination_generation
+                ):
+                    self._bytes_relayed += len(packets)
+                    self._condition.notify_all()
         except (BrokenPipeError, OSError, ValueError) as exc:
             result["error"] = exc
         finally:
@@ -564,7 +582,13 @@ class PipeRelay:
             result: dict[str, BaseException | None] = {"error": None}
             threading.Thread(
                 target=self._run_windows_write,
-                args=(destination, packets, completed, result),
+                args=(
+                    destination,
+                    destination_generation,
+                    packets,
+                    completed,
+                    result,
+                ),
                 name=f"{self._name}-writer-{destination_generation}",
                 daemon=True,
             ).start()
@@ -584,7 +608,3 @@ class PipeRelay:
             if result["error"] is not None:
                 self._mark_destination_broken(destination)
                 continue
-
-            if self._destination_is_current(destination, destination_generation):
-                with self._condition:
-                    self._bytes_relayed += len(packets)
