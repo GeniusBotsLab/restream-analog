@@ -6,6 +6,7 @@ import re
 import signal
 import subprocess
 import threading
+import uuid
 from pathlib import Path
 from typing import BinaryIO
 
@@ -14,17 +15,31 @@ IS_WINDOWS = os.name == "nt"
 _CREATE_NO_WINDOW = 0x08000000
 _CREATE_NEW_PROCESS_GROUP = 0x00000200
 
-_URL_RE = re.compile(r"(?i)(?:rtmps?|srt|https?)://[^\s\"'<>]+")
+_URL_RE = re.compile(r"(?i)(?:rtmps?|rtsps?|srt|https?)://[^\s\"'<>]+")
 _QUERY_SECRET_RE = re.compile(
     r"(?i)\b(pass|key|token|passphrase|streamid)=([^&\s]+)"
 )
 
 if IS_WINDOWS:
     import ctypes
+    import msvcrt
     from ctypes import wintypes
 
     _JOB_OBJECT_EXTENDED_LIMIT_INFORMATION = 9
     _JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x00002000
+
+    _FILE_FLAG_OVERLAPPED = 0x40000000
+    _PIPE_ACCESS_INBOUND = 0x00000001
+    _PIPE_ACCESS_OUTBOUND = 0x00000002
+    _PIPE_TYPE_BYTE = 0x00000000
+    _PIPE_READMODE_BYTE = 0x00000000
+    _PIPE_WAIT = 0x00000000
+    _PIPE_REJECT_REMOTE_CLIENTS = 0x00000008
+    _GENERIC_READ = 0x80000000
+    _GENERIC_WRITE = 0x40000000
+    _OPEN_EXISTING = 3
+    _HANDLE_FLAG_INHERIT = 0x00000001
+    _INVALID_HANDLE_VALUE = wintypes.HANDLE(-1).value
 
     class _JOBOBJECT_BASIC_LIMIT_INFORMATION(ctypes.Structure):
         _fields_ = [
@@ -126,6 +141,123 @@ def _drain_stderr(
     finally:
         _close_stream(stream)
         _close_stream(log_file)
+
+
+def _create_windows_overlapped_pipe(
+    *,
+    child_reads: bool,
+) -> tuple[BinaryIO, BinaryIO]:
+    """
+    Create a named-pipe pair as ``(parent_end, child_end)``.
+
+    The child/server end is a synchronous inheritable handle suitable for a
+    child's CRT stdin/stdout. The parent/client end is non-inheritable and
+    overlapped for relay I/O and cancellation.
+    """
+    if not IS_WINDOWS:
+        raise RuntimeError("Windows overlapped pipes are unavailable on this platform")
+
+    kernel32 = ctypes.windll.kernel32
+    kernel32.CreateNamedPipeW.restype = wintypes.HANDLE
+    kernel32.CreateNamedPipeW.argtypes = [
+        wintypes.LPCWSTR,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        wintypes.LPVOID,
+    ]
+    kernel32.CreateFileW.restype = wintypes.HANDLE
+    kernel32.CreateFileW.argtypes = [
+        wintypes.LPCWSTR,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        wintypes.LPVOID,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        wintypes.HANDLE,
+    ]
+    kernel32.SetHandleInformation.argtypes = [
+        wintypes.HANDLE,
+        wintypes.DWORD,
+        wintypes.DWORD,
+    ]
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+
+    pipe_name = rf"\\.\pipe\restream-router-{uuid.uuid4().hex}"
+    server_access = _PIPE_ACCESS_INBOUND if child_reads else _PIPE_ACCESS_OUTBOUND
+    client_access = _GENERIC_WRITE if child_reads else _GENERIC_READ
+    child_mode = "rb" if child_reads else "wb"
+    parent_mode = "wb" if child_reads else "rb"
+
+    server_handle: int | None = None
+    client_handle: int | None = None
+    child_stream: BinaryIO | None = None
+    parent_stream: BinaryIO | None = None
+
+    try:
+        server_handle = kernel32.CreateNamedPipeW(
+            pipe_name,
+            server_access,
+            _PIPE_TYPE_BYTE
+            | _PIPE_READMODE_BYTE
+            | _PIPE_WAIT
+            | _PIPE_REJECT_REMOTE_CLIENTS,
+            1,
+            65536,
+            65536,
+            0,
+            None,
+        )
+        if server_handle == _INVALID_HANDLE_VALUE:
+            raise ctypes.WinError()
+
+        client_handle = kernel32.CreateFileW(
+            pipe_name,
+            client_access,
+            0,
+            None,
+            _OPEN_EXISTING,
+            _FILE_FLAG_OVERLAPPED,
+            None,
+        )
+        if client_handle == _INVALID_HANDLE_VALUE:
+            raise ctypes.WinError()
+
+        if not kernel32.SetHandleInformation(
+            server_handle,
+            _HANDLE_FLAG_INHERIT,
+            _HANDLE_FLAG_INHERIT,
+        ):
+            raise ctypes.WinError()
+
+        if not kernel32.SetHandleInformation(
+            client_handle,
+            _HANDLE_FLAG_INHERIT,
+            0,
+        ):
+            raise ctypes.WinError()
+
+        child_fd = msvcrt.open_osfhandle(server_handle, os.O_BINARY)
+        server_handle = None
+        child_stream = os.fdopen(child_fd, child_mode, buffering=0)
+
+        parent_fd = msvcrt.open_osfhandle(client_handle, os.O_BINARY)
+        client_handle = None
+        parent_stream = os.fdopen(parent_fd, parent_mode, buffering=0)
+
+        return parent_stream, child_stream
+    except BaseException:
+        _close_stream(parent_stream)
+        _close_stream(child_stream)
+
+        if client_handle is not None:
+            kernel32.CloseHandle(client_handle)
+        if server_handle is not None:
+            kernel32.CloseHandle(server_handle)
+        raise
 
 
 def _assign_windows_job(proc: subprocess.Popen) -> object | None:
@@ -230,18 +362,53 @@ def spawn(
     """Start a child process and asynchronously write redacted stderr to *log_path*."""
     log_path.parent.mkdir(parents=True, exist_ok=True)
 
-    kwargs: dict[str, object] = {
-        "stdin": stdin,
-        "stdout": stdout,
-        "stderr": subprocess.PIPE,
-    }
+    parent_stdin: BinaryIO | None = None
+    parent_stdout: BinaryIO | None = None
+    child_stdin: BinaryIO | None = None
+    child_stdout: BinaryIO | None = None
 
-    if IS_WINDOWS:
-        kwargs["creationflags"] = _CREATE_NO_WINDOW | _CREATE_NEW_PROCESS_GROUP
-    else:
-        kwargs["start_new_session"] = True
+    try:
+        popen_stdin = stdin
+        popen_stdout = stdout
 
-    proc = subprocess.Popen(argv, **kwargs)
+        if IS_WINDOWS and stdin is subprocess.PIPE:
+            parent_stdin, child_stdin = _create_windows_overlapped_pipe(
+                child_reads=True,
+            )
+            popen_stdin = child_stdin
+
+        if IS_WINDOWS and stdout is subprocess.PIPE:
+            parent_stdout, child_stdout = _create_windows_overlapped_pipe(
+                child_reads=False,
+            )
+            popen_stdout = child_stdout
+
+        kwargs: dict[str, object] = {
+            "stdin": popen_stdin,
+            "stdout": popen_stdout,
+            "stderr": subprocess.PIPE,
+        }
+
+        if IS_WINDOWS:
+            kwargs["creationflags"] = _CREATE_NO_WINDOW | _CREATE_NEW_PROCESS_GROUP
+        else:
+            kwargs["start_new_session"] = True
+
+        proc = subprocess.Popen(argv, **kwargs)
+    except BaseException:
+        _close_stream(child_stdin)
+        _close_stream(child_stdout)
+        _close_stream(parent_stdin)
+        _close_stream(parent_stdout)
+        raise
+
+    _close_stream(child_stdin)
+    _close_stream(child_stdout)
+
+    if parent_stdin is not None:
+        proc.stdin = parent_stdin
+    if parent_stdout is not None:
+        proc.stdout = parent_stdout
 
     if IS_WINDOWS:
         job = _assign_windows_job(proc)
@@ -281,11 +448,33 @@ def terminate(proc: subprocess.Popen, timeout: float = 5.0) -> int | None:
     Pipe ends owned by the parent are closed even if signalling or waiting fails.
     """
     try:
-        try:
-            if IS_WINDOWS:
+        if IS_WINDOWS:
+            try:
                 proc.terminate()
-            else:
-                os.killpg(proc.pid, signal.SIGTERM)
+            except (ProcessLookupError, OSError):
+                pass
+
+            try:
+                proc.wait(timeout=timeout)
+            except (subprocess.TimeoutExpired, ProcessLookupError, OSError):
+                pass
+
+            if not _terminate_windows_job(proc):
+                _taskkill_tree(proc.pid)
+
+            try:
+                if proc.poll() is None:
+                    proc.kill()
+            except (ProcessLookupError, OSError):
+                pass
+
+            try:
+                return proc.wait()
+            except (ProcessLookupError, OSError):
+                return getattr(proc, "returncode", None)
+
+        try:
+            os.killpg(proc.pid, signal.SIGTERM)
         except (ProcessLookupError, OSError):
             pass
 
@@ -293,11 +482,7 @@ def terminate(proc: subprocess.Popen, timeout: float = 5.0) -> int | None:
             return proc.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
             try:
-                if IS_WINDOWS:
-                    if not _terminate_windows_job(proc) and not _taskkill_tree(proc.pid):
-                        proc.kill()
-                else:
-                    os.killpg(proc.pid, signal.SIGKILL)
+                os.killpg(proc.pid, signal.SIGKILL)
             except (ProcessLookupError, OSError):
                 pass
 
