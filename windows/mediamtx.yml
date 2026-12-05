@@ -1,6 +1,6 @@
 # RTMP inputs for OBS: horizontal /live and vertical /live2.
-# On a VPS this listens on all interfaces. Set RTMP_PUBLISH_USER and
-# RTMP_PUBLISH_PASS in the service environment; do not put their values here.
+# This is the Windows/local profile. Credentials are substituted into
+# mediamtx.runtime.yml from the ignored secrets.env file before startup.
 logLevel: debug
 logDestinations: [file]
 logFile: mediamtx-receiver.log
@@ -27,8 +27,7 @@ srt: false
 authMethod: internal
 authInternalUsers:
   # FFmpeg's local placeholder publisher is trusted only from this machine.
-  # It needs no credentials because the credentials are intentionally kept
-  # for remote OBS publishers below.
+  # It needs no credentials because credentials are reserved for OBS publishers.
   - user: any
     ips: ["127.0.0.1", "::1"]
     permissions:
@@ -36,9 +35,10 @@ authInternalUsers:
         path: live
   - user: ${RTMP_PUBLISH_USER}
     pass: ${RTMP_PUBLISH_PASS}
-    # The approved remote OBS publisher. Other source IPs are rejected by
-    # MediaMTX before they can publish to either route.
-    ips: ["89.149.89.28"]
+    # OBS_PUBLISHER_IP: 127.0.0.1 is the safe local default.
+    # To allow a remote OBS publisher, set OBS_REMOTE_PUBLISHER_IP in the
+    # ignored remote-obs-connection.local.env file or pass -PublisherIp.
+    ips: ["127.0.0.1"]
     permissions:
       - action: publish
         path: live
