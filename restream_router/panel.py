@@ -25,6 +25,7 @@ _URL_RE = re.compile(
     r"(?P<url>(?:rtmp|rtmps|srt|http|https)://[^\s<>'\"()]+)",
     re.IGNORECASE,
 )
+_CONTENT_LENGTH_RE = re.compile(r"^[0-9]+$")
 _SECRET_QUERY_NAMES = {"pass", "key", "token", "passphrase", "streamid"}
 
 
@@ -236,7 +237,7 @@ def _sanitize_url(match: re.Match[str]) -> str:
             parsed.scheme,
             parsed.netloc,
             parsed.path,
-            urlencode(sanitized_query, doseq=True),
+            parsed.query and urlencode(sanitized_query, doseq=True),
             parsed.fragment,
         )
     )
@@ -376,29 +377,25 @@ def start_panel(
                 )
                 return
 
-            length_value = self.headers.get("Content-Length")
-            if length_value is None:
+            length_values = self.headers.get_all("Content-Length")
+            if length_values is None:
                 self._json(
                     HTTPStatus.LENGTH_REQUIRED,
                     {"ok": False, "message": "Content-Length required"},
                 )
                 return
 
-            try:
-                length = int(length_value)
-            except ValueError:
+            if (
+                len(length_values) != 1
+                or _CONTENT_LENGTH_RE.fullmatch(length_values[0]) is None
+            ):
                 self._json(
                     HTTPStatus.BAD_REQUEST,
                     {"ok": False, "message": "invalid Content-Length"},
                 )
                 return
 
-            if length < 0:
-                self._json(
-                    HTTPStatus.BAD_REQUEST,
-                    {"ok": False, "message": "invalid Content-Length"},
-                )
-                return
+            length = int(length_values[0])
 
             if length > _MAX_BODY:
                 self._json(
@@ -460,7 +457,10 @@ def start_panel(
 
             self._json(
                 HTTPStatus.OK,
-                {"ok": bool(ok), "message": str(message)},
+                {
+                    "ok": bool(ok),
+                    "message": sanitize_snapshot(str(message)),
+                },
             )
 
     server = ThreadingHTTPServer((host, int(port)), PanelHandler)

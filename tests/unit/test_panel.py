@@ -1,5 +1,6 @@
 import http.client
 import json
+import socket
 from typing import Any
 
 import pytest
@@ -18,13 +19,14 @@ class FakeSupervisor:
             "routes": [],
             "mediamtx": {"state": "running"},
         }
+        self.control_message = "accepted"
 
     def status_snapshot(self) -> dict[str, Any]:
         return self.snapshot
 
     def control(self, action: str, target: str) -> tuple[bool, str]:
         self.control_calls.append((action, target))
-        return True, "accepted"
+        return True, self.control_message
 
 
 @pytest.fixture
@@ -63,6 +65,24 @@ def request(
     status = response.status
     connection.close()
     return status, response_headers, response_body
+
+
+def raw_request(server: Any, request_data: bytes) -> bytes:
+    connection = socket.create_connection(
+        ("127.0.0.1", server.server_address[1]),
+        timeout=2,
+    )
+    try:
+        connection.sendall(request_data)
+        response = b""
+        while True:
+            chunk = connection.recv(4096)
+            if not chunk:
+                break
+            response += chunk
+        return response
+    finally:
+        connection.close()
 
 
 def test_panel_serves_html_with_token_and_table_ids(
@@ -118,7 +138,7 @@ def test_panel_masks_remote_stream_url_in_status_and_html(
 
     assert status == 200
     assert html_status == 200
-    assert stream_key.encode("utf-8") not in status_body
+    assert stream_key.encode() not in status_body
     assert b"<stream-url>" in status_body
     assert stream_key.encode("utf-8") not in html_body
 
@@ -164,6 +184,35 @@ def test_panel_control_with_token_calls_supervisor(
     assert supervisor.control_calls == [("restart", "input:camera-main")]
 
 
+def test_panel_masks_remote_stream_url_in_control_message(
+    panel: tuple[FakeSupervisor, Any, str],
+) -> None:
+    supervisor, server, token = panel
+    stream_key = "${STREAM_KEY}"
+    supervisor.control_message = (
+        f"publish failed: rtmp://live.example.com/app/{stream_key}"
+    )
+    body = json.dumps({"action": "restart", "target": "all"})
+
+    status, _, response_body = request(
+        server,
+        "POST",
+        "/api/control",
+        headers={
+            "Content-Type": "application/json",
+            "X-Panel-Token": token,
+        },
+        body=body,
+    )
+
+    response_payload = json.loads(response_body)
+
+    assert status == 200
+    assert stream_key not in response_payload["message"]
+    assert "<stream-url>" in response_payload["message"]
+    assert supervisor.control_calls == [("restart", "all")]
+
+
 def test_panel_rejects_transfer_encoding(
     panel: tuple[FakeSupervisor, Any, str],
 ) -> None:
@@ -183,6 +232,28 @@ def test_panel_rejects_transfer_encoding(
 
     assert status == 400
     assert json.loads(response_body)["ok"] is False
+    assert supervisor.control_calls == []
+
+
+def test_panel_rejects_duplicate_content_length(
+    panel: tuple[FakeSupervisor, Any, str],
+) -> None:
+    supervisor, server, token = panel
+    port = server.server_address[1]
+    response = raw_request(
+        server,
+        (
+            "POST /api/control HTTP/1.1\r\n"
+            f"Host: 127.0.0.1:{port}\r\n"
+            f"X-Panel-Token: {token}\r\n"
+            "Content-Type: application/json\r\n"
+            "Content-Length: 0\r\n"
+            "Content-Length: 0\r\n"
+            "\r\n"
+        ).encode(),
+    )
+
+    assert response.startswith(b"HTTP/1.0 400 ")
     assert supervisor.control_calls == []
 
 
