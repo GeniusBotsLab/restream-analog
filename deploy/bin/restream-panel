@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+config=${RESTREAM_CONFIG:-config/routes.json}
+
+panel_port=$(python3 - "$config" <<'PY'
+import json
+import sys
+
+with open(sys.argv[1], encoding="utf-8") as config_file:
+    config = json.load(config_file)
+
+print(config.get("panel", {}).get("port", 8787))
+PY
+)
+
+panel_url="http://127.0.0.1:${panel_port}"
+printf '%s\n' "$panel_url"
+
+if [[ -n ${DISPLAY:-} ]] && command -v xdg-open >/dev/null 2>&1; then
+    xdg-open "$panel_url" >/dev/null 2>&1 &
+else
+    printf 'Open remotely with: ssh -L %s:127.0.0.1:%s user@server\n' \
+        "$panel_port" "$panel_port"
+fi

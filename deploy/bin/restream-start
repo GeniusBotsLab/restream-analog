@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+has_systemd_unit() {
+    command -v systemctl >/dev/null 2>&1 &&
+        systemctl list-unit-files restream-router.service --no-legend 2>/dev/null |
+        grep -q '^restream-router\.service[[:space:]]'
+}
+
+state_dir_from_config() {
+    python3 - "$1" <<'PY'
+import json
+import sys
+
+with open(sys.argv[1], encoding="utf-8") as config_file:
+    config = json.load(config_file)
+
+print(config["paths"]["state_dir"])
+PY
+}
+
+if has_systemd_unit; then
+    exec systemctl start restream-router.service
+fi
+
+config=${RESTREAM_CONFIG:-config/routes.json}
+env_file=${RESTREAM_ENV:-config/secrets.env}
+state_dir=$(state_dir_from_config "$config")
+pid_file=$state_dir/router.pid
+log_file=$state_dir/router.out.log
+
+mkdir -p -- "$state_dir"
+
+if [[ -f $pid_file ]]; then
+    old_pid=$(<"$pid_file")
+    if [[ $old_pid =~ ^[0-9]+$ ]] && kill -0 "$old_pid" 2>/dev/null; then
+        printf 'restream-router is already running with PID %s\n' "$old_pid" >&2
+        exit 1
+    fi
+    rm -f -- "$pid_file"
+fi
+
+nohup python3 -m restream_router run --config "$config" --env-file "$env_file" \
+    >"$log_file" 2>&1 &
+router_pid=$!
+
+printf '%s\n' "$router_pid" >"$pid_file"
+printf 'restream-router started with PID %s\n' "$router_pid"
