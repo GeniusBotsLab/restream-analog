@@ -1,0 +1,65 @@
+{
+  "paths": {
+    "log_dir": "/var/log/restream-analog",
+    "state_dir": "/var/lib/restream-analog"
+  },
+  "binaries": {
+    "ffmpeg": "/opt/restream-analog/bin/ffmpeg",
+    "mediamtx": "/opt/restream-analog/bin/mediamtx"
+  },
+  "network": {
+    "rtmp_bind": "0.0.0.0",
+    "rtmp_port": 1935,
+    "api_port": 9997,
+    "srt_port": 8890
+  },
+  "video": {
+    "fps": 30,
+    "bitrate": "6000k",
+    "audio_bitrate": "128k"
+  },
+  "fallback": {
+    "image": null,
+    "color": "black"
+  },
+  "inputs": [
+    {
+      "id": "obs-main",
+      "profile": "horizontal",
+      "allowlist": ["203.0.113.10/32"],
+      "auth": {
+        "user_env": "RTMP_PUBLISH_USER",
+        "pass_env": "RTMP_PUBLISH_PASS"
+      },
+      "srt": false
+    },
+    {
+      "id": "obs-vertical",
+      "profile": "vertical",
+      "allowlist": ["203.0.113.10/32"],
+      "auth": {
+        "user_env": "RTMP_PUBLISH_USER",
+        "pass_env": "RTMP_PUBLISH_PASS"
+      },
+      "srt": false
+    }
+  ],
+  "outputs": [
+    { "id": "vk", "enabled": true, "url_env": "VK_URL" },
+    { "id": "youtube", "enabled": true, "url_env": "YOUTUBE_URL" },
+    { "id": "youtube-vertical", "enabled": false, "url_env": "YOUTUBE_VERTICAL_URL" },
+    { "id": "vk-vertical", "enabled": false, "url_env": "VK_VERTICAL_URL" },
+    { "id": "twitch", "enabled": false, "url_env": "TWITCH_URL" },
+    { "id": "kick", "enabled": false, "url_env": "KICK_URL" }
+  ],
+  "routes": [
+    {
+      "input": "obs-main",
+      "outputs": ["vk", "youtube", "twitch", "kick"]
+    },
+    {
+      "input": "obs-vertical",
+      "outputs": ["youtube-vertical", "vk-vertical"]
+    }
+  ]
+}
