@@ -17,7 +17,7 @@ _IS_WINDOWS = os.name == "nt"
 
 def align_ts(buffer: bytes, synced: bool) -> tuple[bytes, bytes, bool]:
     """
-    Extract aligned MPEG-TS packets from *buffer*.
+    Extract aligned MPEG-TS packets from *buffer.
 
     A newly found sync position is accepted only after three sync bytes spaced by
     one TS packet have been observed. Once synchronization is known, complete
@@ -46,7 +46,6 @@ def align_ts(buffer: bytes, synced: bool) -> tuple[bytes, bytes, bool]:
 
         confirmation_offset = offset + (TS_PACKET * 2)
         if confirmation_offset >= len(buffer):
-            # Keep the possible packet start and wait for confirmation.
             return b"", buffer[offset:], False
 
         if (
@@ -95,6 +94,324 @@ class TSPacketAligner:
         return bytes(output)
 
 
+def _windows_handle(endpoint: BinaryIO) -> int | None:
+    """Return a Windows HANDLE without importing Windows modules on POSIX."""
+    if not _IS_WINDOWS:
+        return None
+
+    try:
+        import msvcrt
+
+        return msvcrt.get_osfhandle(endpoint.fileno())
+    except (AttributeError, OSError, ValueError):
+        return None
+
+
+def _cancel_windows_handle(endpoint: BinaryIO) -> None:
+    """
+    Cancel outstanding I/O for endpoint's HANDLE.
+
+    CancelIoEx is intentionally used instead of CancelIo: the relay thread is
+    not necessarily the thread that issued ReadFile or WriteFile.
+    """
+    handle = _windows_handle(endpoint)
+    if handle is None:
+        return
+
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.CancelIoEx.argtypes = (wintypes.HANDLE, ctypes.c_void_p)
+        kernel32.CancelIoEx.restype = wintypes.BOOL
+        kernel32.CancelIoEx(wintypes.HANDLE(handle), None)
+    except (AttributeError, OSError):
+        pass
+
+
+def _windows_overlapped_read(
+    endpoint: BinaryIO,
+    size: int,
+    timeout: float | None = None,
+    cancellation: threading.Event | None = None,
+) -> bytes:
+    """
+    Read bytes using overlapped Win32 I/O.
+
+    A real Windows pipe endpoint created with FILE_FLAG_OVERLAPPED must not be
+    read through Python's CRT-backed ``read()`` path. This function owns the
+    OVERLAPPED event and waits for completion explicitly. Cancellation and
+    timeout cancel the specific outstanding ReadFile before its event, buffer,
+    and OVERLAPPED storage are released.
+
+    A zero-byte successful read is EOF and is returned as b"".
+    """
+    handle = _windows_handle(endpoint)
+    if handle is None:
+        raise OSError("source has no Windows handle")
+
+    import ctypes
+    from ctypes import wintypes
+
+    ERROR_IO_PENDING = 997
+    ERROR_OPERATION_ABORTED = 995
+    INFINITE = 0xFFFFFFFF
+    WAIT_OBJECT_0 = 0
+    WAIT_TIMEOUT = 258
+
+    class OVERLAPPED(ctypes.Structure):
+        _fields_ = [
+            ("Internal", ctypes.c_void_p),
+            ("InternalHigh", ctypes.c_void_p),
+            ("Offset", wintypes.DWORD),
+            ("OffsetHigh", wintypes.DWORD),
+            ("hEvent", wintypes.HANDLE),
+        ]
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateEventW.argtypes = (
+        ctypes.c_void_p,
+        wintypes.BOOL,
+        wintypes.BOOL,
+        wintypes.LPCWSTR,
+    )
+    kernel32.CreateEventW.restype = wintypes.HANDLE
+    kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
+    kernel32.CloseHandle.restype = wintypes.BOOL
+    kernel32.ReadFile.argtypes = (
+        wintypes.HANDLE,
+        ctypes.c_void_p,
+        wintypes.DWORD,
+        ctypes.POINTER(wintypes.DWORD),
+        ctypes.POINTER(OVERLAPPED),
+    )
+    kernel32.ReadFile.restype = wintypes.BOOL
+    kernel32.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
+    kernel32.WaitForSingleObject.restype = wintypes.DWORD
+    kernel32.GetOverlappedResult.argtypes = (
+        wintypes.HANDLE,
+        ctypes.POINTER(OVERLAPPED),
+        ctypes.POINTER(wintypes.DWORD),
+        wintypes.BOOL,
+    )
+    kernel32.GetOverlappedResult.restype = wintypes.BOOL
+    kernel32.CancelIoEx.argtypes = (wintypes.HANDLE, ctypes.c_void_p)
+    kernel32.CancelIoEx.restype = wintypes.BOOL
+
+    read_size = max(0, size)
+    event = kernel32.CreateEventW(None, True, False, None)
+    if not event:
+        raise ctypes.WinError(ctypes.get_last_error())
+
+    try:
+        overlap = OVERLAPPED()
+        overlap.hEvent = event
+        transferred = wintypes.DWORD()
+        buffer = ctypes.create_string_buffer(read_size)
+
+        ctypes.set_last_error(0)
+        completed = kernel32.ReadFile(
+            wintypes.HANDLE(handle),
+            buffer,
+            read_size,
+            ctypes.byref(transferred),
+            ctypes.byref(overlap),
+        )
+
+        if completed:
+            return buffer.raw[: transferred.value]
+
+        error = ctypes.get_last_error()
+        if error != ERROR_IO_PENDING:
+            if error == ERROR_OPERATION_ABORTED and (
+                cancellation is None or cancellation.is_set()
+            ):
+                return b""
+            raise ctypes.WinError(error)
+
+        deadline = (
+            None if timeout is None else time.monotonic() + max(0.0, timeout)
+        )
+        cancelled = False
+        timed_out = False
+
+        while True:
+            if cancellation is not None and cancellation.is_set():
+                cancelled = True
+            elif deadline is not None and time.monotonic() >= deadline:
+                timed_out = True
+
+            if cancelled or timed_out:
+                kernel32.CancelIoEx(wintypes.HANDLE(handle), ctypes.byref(overlap))
+                kernel32.WaitForSingleObject(event, INFINITE)
+                break
+
+            if deadline is None:
+                wait_ms = 50
+            else:
+                remaining = deadline - time.monotonic()
+                wait_ms = max(1, min(50, int(remaining * 1000)))
+
+            wait_result = kernel32.WaitForSingleObject(event, wait_ms)
+            if wait_result == WAIT_OBJECT_0:
+                break
+            if wait_result == WAIT_TIMEOUT:
+                continue
+            raise OSError(f"WaitForSingleObject failed: {wait_result}")
+
+        if not kernel32.GetOverlappedResult(
+            wintypes.HANDLE(handle),
+            ctypes.byref(overlap),
+            ctypes.byref(transferred),
+            False,
+        ):
+            error = ctypes.get_last_error()
+            if error == ERROR_OPERATION_ABORTED and (
+                cancelled or (cancellation is not None and cancellation.is_set())
+            ):
+                return b""
+            if timed_out:
+                raise TimeoutError("Windows source read timed out")
+            if error == ERROR_OPERATION_ABORTED:
+                raise BrokenPipeError("Windows source read cancelled")
+            raise ctypes.WinError(error)
+
+        if timed_out:
+            raise TimeoutError("Windows source read timed out")
+        if cancelled:
+            return b""
+
+        return buffer.raw[: transferred.value]
+    finally:
+        kernel32.CloseHandle(event)
+
+
+def _windows_overlapped_write(
+    endpoint: BinaryIO,
+    data: bytes,
+    timeout: float,
+) -> int:
+    """
+    Write data using overlapped Win32 I/O.
+
+    The timeout is enforced by WaitForSingleObject. On timeout CancelIoEx is
+    issued before returning, so a blocked pipe write cannot retain the sole
+    relay writer indefinitely. This function is called only for real Windows
+    file objects with a fileno().
+    """
+    handle = _windows_handle(endpoint)
+    if handle is None:
+        raise OSError("destination has no Windows handle")
+
+    import ctypes
+    from ctypes import wintypes
+
+    ERROR_IO_PENDING = 997
+    ERROR_OPERATION_ABORTED = 995
+    INFINITE = 0xFFFFFFFF
+    WAIT_OBJECT_0 = 0
+    WAIT_TIMEOUT = 258
+
+    class OVERLAPPED(ctypes.Structure):
+        _fields_ = [
+            ("Internal", ctypes.c_void_p),
+            ("InternalHigh", ctypes.c_void_p),
+            ("Offset", wintypes.DWORD),
+            ("OffsetHigh", wintypes.DWORD),
+            ("hEvent", wintypes.HANDLE),
+        ]
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateEventW.argtypes = (
+        ctypes.c_void_p,
+        wintypes.BOOL,
+        wintypes.BOOL,
+        wintypes.LPCWSTR,
+    )
+    kernel32.CreateEventW.restype = wintypes.HANDLE
+    kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
+    kernel32.CloseHandle.restype = wintypes.BOOL
+    kernel32.WriteFile.argtypes = (
+        wintypes.HANDLE,
+        ctypes.c_void_p,
+        wintypes.DWORD,
+        ctypes.POINTER(wintypes.DWORD),
+        ctypes.POINTER(OVERLAPPED),
+    )
+    kernel32.WriteFile.restype = wintypes.BOOL
+    kernel32.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
+    kernel32.WaitForSingleObject.restype = wintypes.DWORD
+    kernel32.GetOverlappedResult.argtypes = (
+        wintypes.HANDLE,
+        ctypes.POINTER(OVERLAPPED),
+        wintypes.POINTER(wintypes.DWORD),
+        wintypes.BOOL,
+    )
+    kernel32.GetOverlappedResult.restype = wintypes.BOOL
+    kernel32.CancelIoEx.argtypes = (wintypes.HANDLE, ctypes.c_void_p)
+    kernel32.CancelIoEx.restype = wintypes.BOOL
+
+    deadline = time.monotonic() + max(0.0, timeout)
+    written_total = 0
+
+    while written_total < len(data):
+        event = kernel32.CreateEventW(None, True, False, None)
+        if not event:
+            raise ctypes.WinError(ctypes.get_last_error())
+
+        try:
+            overlap = OVERLAPPED()
+            overlap.hEvent = event
+            transferred = wintypes.DWORD()
+            remaining = data[written_total:]
+            buffer = ctypes.create_string_buffer(remaining)
+
+            ctypes.set_last_error(0)
+            completed = kernel32.WriteFile(
+                wintypes.HANDLE(handle),
+                buffer,
+                len(remaining),
+                ctypes.byref(transferred),
+                ctypes.byref(overlap),
+            )
+            if not completed:
+                error = ctypes.get_last_error()
+                if error != ERROR_IO_PENDING:
+                    raise ctypes.WinError(error)
+
+                remaining_seconds = deadline - time.monotonic()
+                timeout_ms = max(0, int(remaining_seconds * 1000))
+                wait_result = kernel32.WaitForSingleObject(event, timeout_ms)
+
+                if wait_result == WAIT_TIMEOUT:
+                    kernel32.CancelIoEx(wintypes.HANDLE(handle), ctypes.byref(overlap))
+                    kernel32.WaitForSingleObject(event, INFINITE)
+                    raise TimeoutError("Windows destination write timed out")
+
+                if wait_result != WAIT_OBJECT_0:
+                    raise OSError(f"WaitForSingleObject failed: {wait_result}")
+
+                if not kernel32.GetOverlappedResult(
+                    wintypes.HANDLE(handle),
+                    ctypes.byref(overlap),
+                    ctypes.byref(transferred),
+                    False,
+                ):
+                    error = ctypes.get_last_error()
+                    if error == ERROR_OPERATION_ABORTED:
+                        raise BrokenPipeError("Windows destination write cancelled")
+                    raise ctypes.WinError(error)
+
+            if transferred.value <= 0:
+                raise BrokenPipeError("Windows destination accepted no data")
+            written_total += transferred.value
+        finally:
+            kernel32.CloseHandle(event)
+
+    return written_total
+
+
 class PipeRelay:
     """
     Relay aligned MPEG-TS from one pipe into another.
@@ -103,16 +420,9 @@ class PipeRelay:
     POSIX uses non-blocking descriptors and selectors.
 
     Windows uses daemon reader and writer workers because pipe read/write calls
-    can block and closing an endpoint from another thread does not reliably
-    interrupt them. Each source reader publishes aligned blocks to a bounded
-    queue; when the queue is full, older blocks are discarded. Replaced source
-    readers are cancelled and their later data is ignored. A blocked writer is
-    considered broken after ``write_timeout`` and is left as a daemon until the
-    feeder/program process is terminated and its pipe closes.
-
-    Supervisor ordering on Windows is important: first terminate the process
-    owning a feeder/program pipe, then call set_source() or stop(). This closes
-    the pipe in its owning process and allows blocked daemon workers to exit.
+    can block. There is at most one outstanding writer per relay. Windows file
+    handles use overlapped ReadFile/WriteFile and CancelIoEx; test/custom
+    endpoints may provide cancel_io() for equivalent cooperative cancellation.
     """
 
     def __init__(
@@ -147,6 +457,7 @@ class PipeRelay:
             maxsize=16
         )
         self._windows_reader_cancellations: dict[int, threading.Event] = {}
+        self._windows_reader_sources: dict[int, BinaryIO] = {}
 
         self._wake_read: int | None = None
         self._wake_write: int | None = None
@@ -155,7 +466,6 @@ class PipeRelay:
             os.set_blocking(self._wake_read, False)
             os.set_blocking(self._wake_write, False)
 
-        # Existing callers historically relied on construction starting relay.
         self.start()
 
     @property
@@ -169,7 +479,6 @@ class PipeRelay:
             return self._destination_broken
 
     def wait_bytes_relayed(self, count: int, timeout: float | None = None) -> bool:
-        """Wait until at least *count* bytes have been relayed."""
         with self._condition:
             return self._condition.wait_for(
                 lambda: self._bytes_relayed >= count,
@@ -210,7 +519,7 @@ class PipeRelay:
             self._condition.notify_all()
 
         if old_destination is not None and old_destination is not destination:
-            self._close_endpoint(old_destination)
+            self._cancel_windows_write(old_destination)
         self._wake()
 
     def stop(self, timeout: float = 3.0) -> None:
@@ -232,7 +541,7 @@ class PipeRelay:
                 if source is not None:
                     self._close_endpoint(source)
                 if destination is not None and destination is not source:
-                    self._close_endpoint(destination)
+                    self._cancel_windows_write(destination)
 
         self._wake()
         if thread is not None and thread is not threading.current_thread():
@@ -283,6 +592,36 @@ class PipeRelay:
         except (AttributeError, OSError, ValueError):
             return None
 
+    def _cancel_windows_read(self, source: BinaryIO) -> None:
+        """Cancel a reader before its endpoint is closed or replaced."""
+        _cancel_windows_handle(source)
+
+        cancel_io = getattr(source, "cancel_io", None)
+        if cancel_io is not None:
+            try:
+                cancel_io()
+            except (OSError, ValueError):
+                pass
+
+    def _cancel_windows_write(self, destination: BinaryIO) -> None:
+        """
+        Single cancellation path for threaded destination writes.
+
+        Closing a pipe from another thread is not sufficient on Windows. First
+        cancel native outstanding I/O, then give test/custom endpoints a chance
+        to cancel cooperatively, and only then close the endpoint.
+        """
+        _cancel_windows_handle(destination)
+
+        cancel_io = getattr(destination, "cancel_io", None)
+        if cancel_io is not None:
+            try:
+                cancel_io()
+            except (OSError, ValueError):
+                pass
+
+        self._close_endpoint(destination)
+
     def _stopped(self) -> bool:
         with self._condition:
             return self._stopping
@@ -312,9 +651,13 @@ class PipeRelay:
             )
 
     def _cancel_windows_readers_locked(self) -> None:
-        for cancellation in self._windows_reader_cancellations.values():
+        for generation, cancellation in self._windows_reader_cancellations.items():
             cancellation.set()
+            source = self._windows_reader_sources.get(generation)
+            if source is not None:
+                self._cancel_windows_read(source)
         self._windows_reader_cancellations.clear()
+        self._windows_reader_sources.clear()
 
     def _mark_destination_broken(self, destination: BinaryIO) -> None:
         callback: Callable[[], None] | None = None
@@ -331,7 +674,7 @@ class PipeRelay:
         if not was_current:
             return
 
-        self._close_endpoint(destination)
+        self._cancel_windows_write(destination)
         self._wake()
         try:
             self._log("warning", f"{self._name}: destination pipe is broken")
@@ -430,7 +773,6 @@ class PipeRelay:
                     if not self._source_is_current(source, source_generation):
                         continue
                     if not data:
-                        # EOF pipes remain selector-readable; avoid a busy loop.
                         threading.Event().wait(0.05)
                         continue
 
@@ -471,12 +813,20 @@ class PipeRelay:
     ) -> None:
         remainder = b""
         synced = False
+        source_has_fileno = self._fileno(source) is not None
 
         try:
             while not cancellation.is_set() and not self._stopped():
                 try:
-                    data = source.read(self._read_size)
-                except (OSError, ValueError):
+                    if _IS_WINDOWS and source_has_fileno:
+                        data = _windows_overlapped_read(
+                            source,
+                            self._read_size,
+                            cancellation=cancellation,
+                        )
+                    else:
+                        data = source.read(self._read_size)
+                except (BrokenPipeError, OSError, ValueError, TimeoutError):
                     break
 
                 if cancellation.is_set() or not self._source_is_current(source, generation):
@@ -494,6 +844,7 @@ class PipeRelay:
             with self._condition:
                 if self._windows_reader_cancellations.get(generation) is cancellation:
                     del self._windows_reader_cancellations[generation]
+                    self._windows_reader_sources.pop(generation, None)
 
     def _queue_windows_block(
         self,
@@ -521,10 +872,14 @@ class PipeRelay:
         result: dict[str, BaseException | None],
     ) -> None:
         try:
-            destination.write(packets)
-            flush = getattr(destination, "flush", None)
-            if flush is not None:
-                flush()
+            if _IS_WINDOWS and self._fileno(destination) is not None:
+                _windows_overlapped_write(destination, packets, self._write_timeout)
+            else:
+                destination.write(packets)
+                flush = getattr(destination, "flush", None)
+                if flush is not None:
+                    flush()
+
             with self._condition:
                 if (
                     not self._stopping
@@ -533,7 +888,7 @@ class PipeRelay:
                 ):
                     self._bytes_relayed += len(packets)
                     self._condition.notify_all()
-        except (BrokenPipeError, OSError, ValueError) as exc:
+        except (BrokenPipeError, OSError, ValueError, TimeoutError) as exc:
             result["error"] = exc
         finally:
             completed.set()
@@ -554,6 +909,7 @@ class PipeRelay:
 
             cancellation = threading.Event()
             self._windows_reader_cancellations[generation] = cancellation
+            self._windows_reader_sources[generation] = source
 
         threading.Thread(
             target=self._run_windows_reader,
@@ -563,11 +919,57 @@ class PipeRelay:
         ).start()
 
     def _run_windows(self) -> None:
+        writer: threading.Thread | None = None
+        writer_completed: threading.Event | None = None
+        writer_result: dict[str, BaseException | None] | None = None
+        writer_destination: BinaryIO | None = None
+        writer_generation = -1
+        writer_deadline = 0.0
+
         while not self._stopped():
             self._start_windows_reader_if_needed()
 
+            if writer is not None:
+                if writer_completed is not None and writer_completed.is_set():
+                    writer.join(timeout=0)
+                    if (
+                        writer_result is not None
+                        and writer_result["error"] is not None
+                        and writer_destination is not None
+                    ):
+                        self._mark_destination_broken(writer_destination)
+                    writer = None
+                    writer_completed = None
+                    writer_result = None
+                    writer_destination = None
+                    writer_generation = -1
+                    continue
+
+                if writer_destination is not None and (
+                    not self._destination_is_current(
+                        writer_destination, writer_generation
+                    )
+                    or time.monotonic() >= writer_deadline
+                ):
+                    if self._destination_is_current(
+                        writer_destination, writer_generation
+                    ):
+                        self._mark_destination_broken(writer_destination)
+                    else:
+                        self._cancel_windows_write(writer_destination)
+
+                    # Never start another writer until CancelIoEx/cancel_io has
+                    # made this writer exit and its completion is observed.
+                    writer.join(timeout=0.05)
+
+                if writer_completed is not None:
+                    writer_completed.wait(0.01)
+                continue
+
             try:
-                source, source_generation, packets = self._windows_blocks.get(timeout=0.05)
+                source, source_generation, packets = self._windows_blocks.get(
+                    timeout=0.05
+                )
             except queue.Empty:
                 continue
 
@@ -578,33 +980,21 @@ class PipeRelay:
             if destination is None:
                 continue
 
-            completed = threading.Event()
-            result: dict[str, BaseException | None] = {"error": None}
-            threading.Thread(
+            writer_completed = threading.Event()
+            writer_result = {"error": None}
+            writer_destination = destination
+            writer_generation = destination_generation
+            writer_deadline = time.monotonic() + self._write_timeout
+            writer = threading.Thread(
                 target=self._run_windows_write,
                 args=(
                     destination,
                     destination_generation,
                     packets,
-                    completed,
-                    result,
+                    writer_completed,
+                    writer_result,
                 ),
-                name=f"{self._name}-writer-{destination_generation}",
+                name=f"{self._name}-writer",
                 daemon=True,
-            ).start()
-
-            deadline = time.monotonic() + self._write_timeout
-            while not completed.wait(0.01):
-                if self._stopped():
-                    return
-                if not self._destination_is_current(destination, destination_generation):
-                    break
-                if time.monotonic() >= deadline:
-                    self._mark_destination_broken(destination)
-                    break
-
-            if not completed.is_set():
-                continue
-            if result["error"] is not None:
-                self._mark_destination_broken(destination)
-                continue
+            )
+            writer.start()
