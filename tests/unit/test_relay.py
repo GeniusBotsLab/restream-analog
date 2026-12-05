@@ -100,6 +100,7 @@ def test_pipe_relay_relays_aligned_packets_over_os_pipe() -> None:
         source_writer.write(b"noise" + packets)
 
         assert _read_exact(destination_read_fd, len(packets)) == packets
+        assert relay.wait_bytes_relayed(len(packets), timeout=1.0)
         assert relay.bytes_relayed == len(packets)
     finally:
         relay.stop()
