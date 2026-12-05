@@ -1,0 +1,11 @@
+[Unit]
+Description=Run restream-analog health check every minute
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=1min
+Persistent=true
+Unit=restream-healthcheck.service
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,7 @@
+[Unit]
+Description=restream-analog status health check
+After=restream-router.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/restream-analog/deploy/healthcheck.sh

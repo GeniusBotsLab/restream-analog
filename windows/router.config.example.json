@@ -1,0 +1,17 @@
+{
+  "inputs": [
+    { "id": "local-placeholder", "type": "file", "path": "placeholder.mp4", "loop": true },
+    { "id": "obs-horizontal", "type": "rtmp", "url": "rtmp://127.0.0.1:1935/live" }
+  ],
+  "outputs": [
+    { "id": "youtube-horizontal", "destinationVar": "YOUTUBE_URL", "profile": "copy" },
+    { "id": "youtube-vertical", "destinationVar": "YOUTUBE_VERTICAL_URL", "profile": "vertical-720" }
+  ],
+  "routes": [
+    {
+      "id": "placeholder-to-youtube-horizontal",
+      "input": "local-placeholder",
+      "outputs": ["youtube-horizontal"]
+    }
+  ]
+}
