@@ -345,7 +345,7 @@ def _windows_overlapped_write(
     kernel32.GetOverlappedResult.argtypes = (
         wintypes.HANDLE,
         ctypes.POINTER(OVERLAPPED),
-        wintypes.POINTER(wintypes.DWORD),
+        ctypes.POINTER(wintypes.DWORD),
         wintypes.BOOL,
     )
     kernel32.GetOverlappedResult.restype = wintypes.BOOL

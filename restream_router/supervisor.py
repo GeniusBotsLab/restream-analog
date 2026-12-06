@@ -45,6 +45,7 @@ _BACKOFF_MIN = 1.0
 _BACKOFF_MAX = 30.0
 _BACKOFF_RESET_SECONDS = 60.0
 _LIVE_HYSTERESIS_POLLS = 2
+_FALLBACK_HYSTERESIS_POLLS = 3
 _LIVE_FLAP_DELAYS = (5.0, 10.0, 30.0)
 _LIVE_FLAP_STARTUP_SECONDS = 10.0
 _LIVE_FLAP_STABLE_SECONDS = 60.0
@@ -63,6 +64,7 @@ class RouterSupervisor:
         self.env_file = env_file
 
         self.children: dict[str, subprocess.Popen] = {}
+        self._launched_argv: dict[str, list[str]] = {}
         self.started_at: dict[str, float] = {}
         self.backoff: dict[str, tuple[float, float]] = {}
         self.restarts: dict[str, int] = {}
@@ -73,6 +75,7 @@ class RouterSupervisor:
         self.mode_since: dict[str, int] = {}
         self.switches: dict[str, int] = {}
         self.ready_count: dict[str, int] = {}
+        self.bad_count: dict[str, int] = {}
         self.manual_stopped: set[str] = set()
 
         self.relays: dict[str, PipeRelay] = {}
@@ -80,6 +83,7 @@ class RouterSupervisor:
         self._program_watchdog: dict[str, dict[str, float | int | None]] = {}
         self._live_flap: dict[str, dict[str, float | int]] = {}
         self._path_stats: dict[str, tuple[float, int, int | None, int | None]] = {}
+        self._path_rates: dict[str, tuple[float | None, float | None]] = {}
         self._path_cache: dict[str, dict[str, Any] | None] = {}
         self._dead_feeders: set[str] = set()
 
@@ -188,7 +192,9 @@ class RouterSupervisor:
             stdin=stdin,
             stdout=stdout,
             redact=self._redact_values(),
+            env=self.config.env,
         )
+        self._launched_argv[name] = list(argv)
         self.children[name] = process
         self.started_at[name] = time.monotonic()
         self.last_exit[name] = None
@@ -345,27 +351,41 @@ class RouterSupervisor:
         received = self._bytes(data, "bytesReceived", "inboundBytes")
         sent = self._bytes(data, "bytesSent", "outboundBytes")
         old = self._path_stats.get(path_name)
-        self._path_stats[path_name] = (now, 0, received, sent)
+        if old is not None and now - old[0] < 1.0:
+            return self._path_rates.get(path_name, (None, None))
 
+        self._path_stats[path_name] = (now, 0, received, sent)
         if old is None:
             return None, None
 
         old_time, _, old_received, old_sent = old
         elapsed = now - old_time
         if elapsed <= 0:
-            return None, None
+            return self._path_rates.get(path_name, (None, None))
 
         def rate(current: int | None, previous: int | None) -> float | None:
             if current is None or previous is None or current < previous:
                 return None
             return round((current - previous) * 8 / elapsed / 1000, 2)
 
-        return rate(received, old_received), rate(sent, old_sent)
+        rates = (rate(received, old_received), rate(sent, old_sent))
+        self._path_rates[path_name] = rates
+        return rates
 
     def _wanted_mode(self, ident: str, data: dict[str, Any] | None) -> str:
         live = bool(data and self._online(data) and self._has_video(data))
-        self.ready_count[ident] = self.ready_count.get(ident, 0) + 1 if live else 0
-        return "live" if self.ready_count[ident] >= _LIVE_HYSTERESIS_POLLS else "fallback"
+        if live:
+            self.ready_count[ident] = self.ready_count.get(ident, 0) + 1
+            self.bad_count[ident] = 0
+        else:
+            self.ready_count[ident] = 0
+            self.bad_count[ident] = self.bad_count.get(ident, 0) + 1
+        current = self.mode.get(ident, "fallback")
+        if current != "live" and self.ready_count[ident] >= _LIVE_HYSTERESIS_POLLS:
+            return "live"
+        if current == "live" and self.bad_count[ident] >= _FALLBACK_HYSTERESIS_POLLS:
+            return "fallback"
+        return current
 
     def _live_retry_allowed(self, ident: str) -> bool:
         state = self._live_flap.get(ident)
@@ -440,6 +460,21 @@ class RouterSupervisor:
         if now - float(state["last_growth"]) >= _PROGRAM_WATCHDOG_TIMEOUT:
             self._log("WARNING", f"program watchdog restarting {name}: bytes stalled")
             self._terminate(name)
+
+    def _ensure_program(self, ident: str, profile: str) -> None:
+        name = f"program:{ident}"
+        # Live still re-encodes OBS. Fallback is one encode in the feeder,
+        # then a copy, so the slate does not wait on a second x264.
+        argv = program_argv(
+            self.config,
+            ident,
+            profile,
+            copy=self.mode.get(ident, "fallback") != "live",
+        )
+        if self._alive(name) and self._launched_argv.get(name) != argv:
+            self._terminate(name)
+            self.backoff[name] = (0.0, _BACKOFF_MIN)
+        self._ensure(name, argv)
 
     def _ensure(self, name: str, argv: list[str]) -> None:
         if name in self.manual_stopped:
@@ -543,7 +578,10 @@ class RouterSupervisor:
         state_dir.mkdir(parents=True, exist_ok=True)
         target = state_dir / "mediamtx.yml"
         temporary = state_dir / "mediamtx.yml.tmp"
-        temporary.write_text(render_mediamtx(self.config), encoding="utf-8")
+        temporary.write_text(
+            render_mediamtx(self.config, resolve_env=True),
+            encoding="utf-8",
+        )
         try:
             os.chmod(temporary, 0o600)
         except OSError:
@@ -790,6 +828,123 @@ class RouterSupervisor:
             "output_details": output_details,
             "routes": self.config.routes,
             "mediamtx": self._proc_snapshot("mediamtx"),
+            "diagnosis": self._diagnosis(input_details, output_details),
+        }
+
+    def _read_tail(self, path: Path, limit: int = 80000) -> str:
+        try:
+            data = path.read_bytes()
+        except OSError:
+            return ""
+        return data[-limit:].decode("utf-8", "replace")
+
+    @staticmethod
+    def _line_epoch(line: str) -> int | None:
+        head = line[:19]
+        for fmt in ("%Y/%m/%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S"):
+            try:
+                return int(time.mktime(time.strptime(head, fmt)))
+            except ValueError:
+                continue
+        return None
+
+    def _diagnosis(
+        self,
+        input_details: list[dict[str, Any]],
+        output_details: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        log_dir = Path(self.config.paths["log_dir"])
+        mediamtx_tail = self._read_tail(log_dir / "mediamtx.log")
+        supervisor_tail = self._read_tail(log_dir / "supervisor.log")
+        events: list[str] = []
+        for line in (supervisor_tail + "\n" + mediamtx_tail).splitlines():
+            lowered = line.lower()
+            if "pass=" in lowered or "user=" in lowered or "rtmp://" in lowered:
+                continue
+            if not any(
+                marker in line
+                for marker in (
+                    "reordered frames",
+                    "bytes stalled",
+                    "switched to",
+                    "reader is too slow",
+                    "stream unpublished",
+                )
+            ):
+                continue
+            happened = self._line_epoch(line)
+            if happened is not None and happened < self.started_wallclock:
+                continue
+            events.append(line.strip()[-180:])
+        reorder = sum("reordered frames" in line for line in events)
+        stalled = sum("bytes stalled" in line for line in events)
+
+        summary: list[str] = []
+        for item in input_details:
+            rate = item.get("in_kbps")
+            rate_text = f"{rate} кбит/с" if isinstance(rate, (int, float)) else "скорость ещё считается"
+            if item.get("mode") == "live" and item.get("online"):
+                summary.append(f"Эфир с OBS идёт, вход online, {rate_text}.")
+            elif item.get("mode") == "fallback":
+                summary.append(
+                    "Сейчас заставка. OBS не online уже несколько секунд, зрители видят ёжика, звук на заставке — тишина."
+                )
+            else:
+                summary.append("Вход не в эфире.")
+            feeder = item.get("feeder") or {}
+            program = item.get("program") or {}
+            feeder_restarts = int(feeder.get("restarts") or 0)
+            program_restarts = int(program.get("restarts") or 0)
+            if feeder_restarts >= 3:
+                summary.append(
+                    f"Читатель входа перезапускался {feeder_restarts} раз с этого запуска. "
+                    "Каждый обрыв даёт щелчок. Это MediaMTX закрывает чтение из-за кадров H264 не по порядку, не провайдер."
+                )
+            if program_restarts >= 2:
+                summary.append(
+                    f"Кодировщик выхода перезапускался {program_restarts} раз. "
+                    "На таком перезапуске звук пропадает целиком, пока процесс не поднимется."
+                )
+        running = [item for item in output_details if item.get("state") == "running"]
+        quiet = [
+            item
+            for item in output_details
+            if item.get("enabled") and item.get("state") != "running"
+        ]
+        if running:
+            parts = []
+            for item in running:
+                kbps = item.get("kbps")
+                label = str(item.get("id") or "выход")
+                if isinstance(kbps, (int, float)):
+                    label += f" {round(kbps)} кбит/с"
+                parts.append(label)
+            summary.append("Площадки принимают поток: " + ", ".join(parts) + ".")
+        if quiet:
+            summary.append(
+                "Не принимают: "
+                + ", ".join(
+                    f"{item.get('id')} ({item.get('state')})" for item in quiet
+                )
+                + "."
+            )
+        summary.append(
+            f"С этого запуска обрывов читателя: {reorder}. "
+            "Ноль — ровнее прошлого запуска. Каждый обрыв щёлкает и картинку, и звук."
+        )
+        summary.append(
+            f"С этого запуска остановок выхода: {stalled}."
+        )
+        if not summary:
+            summary.append("Данных для диагноза пока нет. Подождите пару секунд.")
+        summary.append(
+            "Звук на выход копируется с входа и второй раз не кодируется. Если в плеере тишина, обновите страницу просмотра."
+        )
+        return {
+            "summary": summary,
+            "reorder_in_tail": reorder,
+            "stalled_in_tail": stalled,
+            "events": events[-8:],
         }
 
     def _write_state(self) -> None:
@@ -834,17 +989,25 @@ class RouterSupervisor:
                 self._relay_broken_program.discard(ident)
                 self._terminate(program_name)
 
-            self._ensure(program_name, program_argv(self.config, ident, item["profile"]))
-
             wanted = self._wanted_mode(ident, input_data)
             death_forced_fallback = False
+            publisher_up = bool(
+                input_data and self._online(input_data) and self._has_video(input_data)
+            )
             if self.mode.get(ident) == "live" and not self._alive(feeder_name):
                 self._record_dead_process(feeder_name)
-                self._handle_live_feeder_death(ident, feeder_name)
-                wanted = "fallback"
-                death_forced_fallback = True
+                if publisher_up:
+                    wanted = "live"
+                    self.backoff[feeder_name] = (0.0, _BACKOFF_MIN)
+                    self._dead_feeders.add(feeder_name)
+                else:
+                    self._handle_live_feeder_death(ident, feeder_name)
 
-            if wanted == "live" and not self._live_retry_allowed(ident):
+            if (
+                wanted == "live"
+                and not publisher_up
+                and not self._live_retry_allowed(ident)
+            ):
                 wanted = "fallback"
 
             self._ensure_feeder(
@@ -852,6 +1015,7 @@ class RouterSupervisor:
                 wanted,
                 death_forced_fallback=death_forced_fallback,
             )
+            self._ensure_program(ident, item["profile"])
 
             if self.mode.get(ident) == "live" and self._alive(feeder_name):
                 started = self.started_at.get(feeder_name, time.monotonic())

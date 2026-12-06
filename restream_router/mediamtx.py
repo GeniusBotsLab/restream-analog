@@ -5,7 +5,7 @@ def _q(value: str) -> str:
     return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
-def render_mediamtx(config: RouterConfig) -> str:
+def render_mediamtx(config: RouterConfig, *, resolve_env: bool = False) -> str:
     network = config.network
     has_srt = any(item["srt"] for item in config.inputs)
 
@@ -18,7 +18,9 @@ def render_mediamtx(config: RouterConfig) -> str:
         "readTimeout: 30s",
         "writeTimeout: 30s",
         "writeQueueSize: 1024",
-        "rtsp: false",
+        "rtsp: true",
+        f"rtspAddress: {_q('127.0.0.1:' + str(network['rtsp_port']))}",
+        "rtspTransports: [tcp]",
         "hls: false",
         "webrtc: false",
         "rtmp: true",
@@ -56,9 +58,18 @@ def render_mediamtx(config: RouterConfig) -> str:
         if not isinstance(allowlist, list) or not allowlist:
             continue
 
-        lines.append("  - user: " + (_q("${" + auth["user_env"] + "}") if auth else "any"))
+        if auth and resolve_env:
+            user = config.env.get(auth["user_env"], "")
+            password = config.env.get(auth["pass_env"], "")
+        elif auth:
+            user = "${" + auth["user_env"] + "}"
+            password = "${" + auth["pass_env"] + "}"
+        else:
+            user = "any"
+            password = ""
+        lines.append("  - user: " + _q(user))
         if auth:
-            lines.append("    pass: " + _q("${" + auth["pass_env"] + "}"))
+            lines.append("    pass: " + _q(password))
         lines.append("    ips: [" + ", ".join(_q(ip) for ip in allowlist) + "]")
         lines += [
             "    permissions:",

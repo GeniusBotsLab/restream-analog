@@ -175,6 +175,7 @@ def validate_config(raw: Any) -> dict[str, Any]:
     network.setdefault("rtmp_port", 1935)
     network.setdefault("api_port", 9997)
     network.setdefault("srt_port", 8890)
+    network.setdefault("rtsp_port", 8554)
 
     video.setdefault("fps", 30)
     video.setdefault("bitrate", "6000k")
@@ -198,6 +199,7 @@ def validate_config(raw: Any) -> dict[str, Any]:
     _validate_port(network["rtmp_port"], "network.rtmp_port")
     _validate_port(network["api_port"], "network.api_port")
     _validate_port(network["srt_port"], "network.srt_port")
+    _validate_port(network["rtsp_port"], "network.rtsp_port")
     _validate_port(panel["port"], "panel.port", minimum=1024)
 
     if not isinstance(panel["enabled"], bool):
@@ -218,6 +220,12 @@ def validate_config(raw: Any) -> dict[str, Any]:
         _fail("fallback.color must be a string")
     if fallback["image"] is not None and not isinstance(fallback["image"], str):
         _fail("fallback.image must be a string or null")
+    fallback.setdefault("video", None)
+    if fallback["video"] is not None and not isinstance(fallback["video"], str):
+        _fail("fallback.video must be a string or null")
+    fallback.setdefault("audio", None)
+    if fallback["audio"] is not None and not isinstance(fallback["audio"], str):
+        _fail("fallback.audio must be a string or null")
 
     input_ids = _ids(raw["inputs"], "inputs")
     output_ids = _ids(raw["outputs"], "outputs")

@@ -46,6 +46,7 @@ _PAGE = """<!doctype html>
   --muted:#9aa8bd;
   --green:#3bc47a;
   --red:#ed6262;
+  --amber:#e2b657;
 }}
 * {{ box-sizing:border-box; }}
 body {{
@@ -95,6 +96,26 @@ pre {{
   white-space:pre-wrap;
   word-break:break-word;
 }}
+#diagnosis {{
+  border-color:#6d5830;
+}}
+#diagnosis h2 {{
+  color:var(--amber);
+}}
+#diagnosis pre {{
+  font-size:15px;
+  line-height:1.45;
+}}
+.row {{
+  display:flex;
+  justify-content:space-between;
+  gap:16px;
+  padding:4px 0;
+  border-bottom:1px solid var(--line);
+}}
+.row:last-child {{ border-bottom:0; }}
+.ok {{ color:var(--green); }}
+.bad {{ color:var(--red); }}
 </style>
 </head>
 <body>
@@ -111,6 +132,10 @@ pre {{
   <button onclick="control('start', 'all')">Старт всего</button>
 </header>
 <main>
+<section id="diagnosis">
+<h2>Что происходит</h2>
+<pre id="diagnosis-text">Жду данные роутера…</pre>
+</section>
 <section>
 <h2>Входы</h2>
 <pre id="input-table">Нет данных</pre>
@@ -143,6 +168,28 @@ function duration(value) {{
     "м " + String(seconds).padStart(2, "0") + "с";
 }}
 
+function rate(value) {{
+  return (value == null) ? "—" : Math.round(value) + " кбит/с";
+}}
+
+function modeName(mode) {{
+  if (mode === "live") return "эфир";
+  if (mode === "fallback") return "заставка";
+  return mode || "неизвестно";
+}}
+
+function stateName(state) {{
+  const names = {{
+    running: "идёт",
+    waiting: "ждёт поток",
+    stopped: "остановлен",
+    backoff: "пауза перед повтором",
+    disabled: "выключен",
+    "no-url": "нет адреса"
+  }};
+  return names[state] || state || "—";
+}}
+
 function update(data) {{
   const now = Math.floor(Date.now() / 1000);
   const uptime = data.started_at ? now - data.started_at : null;
@@ -150,14 +197,51 @@ function update(data) {{
     "Аптайм: " + duration(uptime);
   document.getElementById("config-path").textContent =
     "Конфиг: " + (data.config_path || "—");
+
+  const diagnosis = data.diagnosis || {{}};
+  const summary = diagnosis.summary || ["Диагноз ещё не посчитан."];
+  const events = diagnosis.events || [];
+  document.getElementById("diagnosis-text").textContent =
+    summary.join("\\n\\n") +
+    (events.length ? "\\n\\nПоследние события:\\n" + events.join("\\n") : "");
+
   document.getElementById("input-table").textContent =
-    JSON.stringify(data.input_details || [], null, 2);
+    (data.input_details || []).map(function(item) {{
+      const feeder = item.feeder || {{}};
+      const program = item.program || {{}};
+      return [
+        item.id + ": " + modeName(item.mode) +
+          (item.online ? ", OBS online" : ", OBS offline"),
+        "вход " + rate(item.in_kbps) + ", переключений " + (item.switches || 0),
+        "читатель " + stateName(feeder.state) +
+          ", рестартов " + (feeder.restarts || 0) +
+          ", живёт " + duration(feeder.uptime_s),
+        "кодировщик " + stateName(program.state) +
+          ", рестартов " + (program.restarts || 0) +
+          ", живёт " + duration(program.uptime_s)
+      ].join("\\n");
+    }}).join("\\n\\n") || "Нет входов";
+
   document.getElementById("output-table").textContent =
-    JSON.stringify(data.output_details || [], null, 2);
+    (data.output_details || []).map(function(item) {{
+      return item.id + ": " + stateName(item.state) +
+        ", " + rate(item.kbps) +
+        ", " + (item.fps == null ? "—" : Math.round(item.fps) + " к/с") +
+        ", рестартов " + (item.restarts || 0);
+    }}).join("\\n") || "Нет выходов";
+
   document.getElementById("route-matrix").textContent =
-    JSON.stringify(data.routes || [], null, 2);
+    (data.routes || []).map(function(route) {{
+      return route.input + " → " + (route.outputs || []).join(", ");
+    }}).join("\\n") || "Нет маршрутов";
+
+  const mtx = data.mediamtx || {{}};
   document.getElementById("mediamtx").textContent =
-    JSON.stringify(data.mediamtx || {{}}, null, 2);
+    "состояние: " + stateName(mtx.state) + "\\n" +
+    "живёт: " + duration(mtx.uptime_s) + "\\n" +
+    "рестартов: " + (mtx.restarts || 0) + "\\n" +
+    "обрывов reorder в хвосте лога: " + (diagnosis.reorder_in_tail || 0) + "\\n" +
+    "остановок program в хвосте лога: " + (diagnosis.stalled_in_tail || 0);
 }}
 
 async function poll() {{

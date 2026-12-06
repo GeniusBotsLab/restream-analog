@@ -14,6 +14,12 @@ def input_url(config: RouterConfig, ident: str) -> str:
     return f"rtmp://127.0.0.1:{config.network['rtmp_port']}/in/{ident}"
 
 
+def input_read_url(config: RouterConfig, ident: str) -> str:
+    # Local RTSP skips MediaMTX's RTMP H264 DTS extractor, which closes the
+    # reader on "too many reordered frames". Publishing stays RTMP.
+    return f"rtsp://127.0.0.1:{config.network['rtsp_port']}/in/{ident}"
+
+
 def out_url(config: RouterConfig, ident: str) -> str:
     return f"rtmp://127.0.0.1:{config.network['rtmp_port']}/out/{ident}"
 
@@ -44,7 +50,13 @@ def _video_filter(width: int, height: int, fps: int) -> str:
 
 
 def _audio_filter() -> str:
-    return "aresample=48000:async=1000,aformat=sample_rates=48000:channel_layouts=stereo"
+    return "aresample=48000:async=1,aformat=sample_rates=48000:channel_layouts=stereo"
+
+
+def _file_audio_filter() -> str:
+    # A finished file already has a steady clock. async stretches it and
+    # makes the slate music sound like a second encode.
+    return "aresample=48000,aformat=sample_rates=48000:channel_layouts=stereo"
 
 
 def _double_bitrate(bitrate: str) -> str:
@@ -130,16 +142,16 @@ def feeder_live_argv(config: RouterConfig, ident: str) -> list[str]:
         "-loglevel",
         "warning",
         *_progress_args(config, f"feeder:{ident}"),
-        "-rw_timeout",
-        "5000000",
         "-fflags",
         "+genpts+discardcorrupt+igndts",
         "-use_wallclock_as_timestamps",
         "1",
-        "-f",
-        "live_flv",
+        "-rtsp_transport",
+        "tcp",
+        "-timeout",
+        "5000000",
         "-i",
-        input_url(config, ident),
+        input_read_url(config, ident),
         "-map",
         "0:v:0",
         "-map",
@@ -159,10 +171,16 @@ def feeder_live_argv(config: RouterConfig, ident: str) -> list[str]:
 def feeder_fallback_argv(config: RouterConfig, ident: str, profile: str) -> list[str]:
     width, height = profile_size(profile)
     fps = config.raw["video"]["fps"]
-    image = config.raw["fallback"].get("image")
+    fallback = config.raw["fallback"]
+    video_path = fallback.get("video")
+    image = fallback.get("image")
+    audio_path = fallback.get("audio")
 
-    if image and Path(image).is_file():
+    if video_path and Path(video_path).is_file():
+        video = ["-re", "-stream_loop", "-1", "-i", video_path]
+    elif image and Path(image).is_file():
         video = [
+            "-re",
             "-loop",
             "1",
             "-framerate",
@@ -172,14 +190,22 @@ def feeder_fallback_argv(config: RouterConfig, ident: str, profile: str) -> list
         ]
     else:
         video = [
+            "-re",
             "-f",
             "lavfi",
             "-i",
-            (
-                f"color=c={config.raw['fallback']['color']}:"
-                f"s={width}x{height}:r={fps}"
-            ),
+            f"color=c={fallback['color']}:s={width}x{height}:r={fps}",
         ]
+
+    if audio_path and Path(audio_path).is_file():
+        audio = ["-re", "-stream_loop", "-1", "-i", audio_path]
+        audio_map = "1:a:0"
+    elif video_path and Path(video_path).is_file():
+        audio = []
+        audio_map = "0:a:0?"
+    else:
+        audio = ["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo"]
+        audio_map = "1:a:0"
 
     return [
         config.binaries["ffmpeg"],
@@ -188,29 +214,62 @@ def feeder_fallback_argv(config: RouterConfig, ident: str, profile: str) -> list
         "-loglevel",
         "warning",
         *_progress_args(config, f"fallback:{ident}"),
-        "-re",
         *video,
-        "-f",
-        "lavfi",
-        "-i",
-        "anullsrc=r=48000:cl=stereo",
+        *audio,
         "-map",
         "0:v:0",
         "-map",
-        "1:a:0",
+        audio_map,
         "-vf",
         _video_filter(width, height, fps),
         "-af",
-        _audio_filter(),
+        _file_audio_filter(),
         "-r",
         str(fps),
         "-fps_mode",
         "cfr",
-        *_mpegts_output_args(config),
+        *_mpegts_output_args(config, live=True),
     ]
 
 
-def program_argv(config: RouterConfig, ident: str, profile: str) -> list[str]:
+def program_argv(
+    config: RouterConfig,
+    ident: str,
+    profile: str,
+    *,
+    copy: bool = False,
+) -> list[str]:
+    if copy:
+        # Fallback is already one clean encode. Copy it; a second encode
+        # stalls the local pipe and floods the decoder log.
+        return [
+            config.binaries["ffmpeg"],
+            "-hide_banner",
+            "-nostdin",
+            "-loglevel",
+            "warning",
+            *_progress_args(config, f"program:{ident}"),
+            "-fflags",
+            "+genpts+discardcorrupt",
+            "-f",
+            "mpegts",
+            "-i",
+            "pipe:0",
+            "-map",
+            "0:v:0",
+            "-map",
+            "0:a:0?",
+            "-c",
+            "copy",
+            "-flush_packets",
+            "1",
+            "-flvflags",
+            "no_duration_filesize",
+            "-f",
+            "flv",
+            out_url(config, ident),
+        ]
+
     width, height = profile_size(profile)
     fps = config.raw["video"]["fps"]
     bitrate = config.raw["video"]["bitrate"]
@@ -224,11 +283,9 @@ def program_argv(config: RouterConfig, ident: str, profile: str) -> list[str]:
         "warning",
         *_progress_args(config, f"program:{ident}"),
         "-fflags",
-        "+genpts+discardcorrupt+nobuffer",
+        "+genpts+discardcorrupt",
         "-err_detect",
         "ignore_err",
-        "-use_wallclock_as_timestamps",
-        "1",
         "-reinit_filter",
         "0",
         "-f",
@@ -245,8 +302,6 @@ def program_argv(config: RouterConfig, ident: str, profile: str) -> list[str]:
             f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color=black,"
             f"setsar=1,fps={fps},setpts=PTS"
         ),
-        "-af",
-        "aresample=48000:async=1000,asetpts=PTS",
         "-r",
         str(fps),
         "-fps_mode",
@@ -280,13 +335,7 @@ def program_argv(config: RouterConfig, ident: str, profile: str) -> list[str]:
         "-x264-params",
         "nal-hrd=cbr:force-cfr=1:bframes=0",
         "-c:a",
-        "aac",
-        "-ar",
-        "48000",
-        "-ac",
-        "2",
-        "-b:a",
-        config.raw["video"]["audio_bitrate"],
+        "copy",
         "-max_muxing_queue_size",
         "4096",
         "-flush_packets",

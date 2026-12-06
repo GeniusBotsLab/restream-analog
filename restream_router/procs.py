@@ -6,6 +6,7 @@ import re
 import signal
 import subprocess
 import threading
+import time
 import uuid
 from pathlib import Path
 from typing import BinaryIO
@@ -116,7 +117,19 @@ def redact_line(line: str, secrets: list[str] | None = None) -> str:
     return _QUERY_SECRET_RE.sub(lambda match: f"{match.group(1)}=***", result)
 
 
+_LOG_ROTATE_BYTES = 8 * 1024 * 1024
+
+
 def _open_log_file(log_path: Path) -> BinaryIO:
+    try:
+        if log_path.is_file() and log_path.stat().st_size >= _LOG_ROTATE_BYTES:
+            rotated = log_path.with_name(log_path.name + ".1")
+            if rotated.exists():
+                rotated.unlink()
+            log_path.replace(rotated)
+    except OSError:
+        pass
+
     if IS_WINDOWS:
         return log_path.open("ab")
 
@@ -136,6 +149,8 @@ def _drain_stderr(
     try:
         for raw_line in iter(stream.readline, b""):
             line = raw_line.decode("utf-8", errors="replace")
+            if line.strip():
+                line = f"{time.strftime('%Y-%m-%dT%H:%M:%S')} {line}"
             log_file.write(redact_line(line, secrets).encode("utf-8", errors="replace"))
             log_file.flush()
     finally:
@@ -358,6 +373,7 @@ def spawn(
     stdin: BinaryIO | int | None = None,
     stdout: BinaryIO | int | None = None,
     redact: list[str] | None = None,
+    env: dict[str, str] | None = None,
 ) -> subprocess.Popen:
     """Start a child process and asynchronously write redacted stderr to *log_path*."""
     log_path.parent.mkdir(parents=True, exist_ok=True)
@@ -388,6 +404,8 @@ def spawn(
             "stdout": popen_stdout,
             "stderr": subprocess.PIPE,
         }
+        if env is not None:
+            kwargs["env"] = env
 
         if IS_WINDOWS:
             kwargs["creationflags"] = _CREATE_NO_WINDOW | _CREATE_NEW_PROCESS_GROUP
